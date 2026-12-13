@@ -8,9 +8,13 @@
 
 轻量、严格只读的 macOS 工作区 Git 演进与代码体检统筹看板——把跨仓库提交节奏、代码体检台账与项目待办收拢进一个约 1.2 MB 的原生 Swift `WKWebView` 桌面壳。
 
-| 浅色模式 | 深色模式 |
-| :---: | :---: |
-| ![RepoPulse 浅色模式](./docs/preview-light.png) | ![RepoPulse 深色模式](./docs/preview-dark.png) |
+**浅色模式**
+
+![RepoPulse 浅色模式](./docs/preview-light.png)
+
+**深色模式**
+
+![RepoPulse 深色模式](./docs/preview-dark.png)
 
 ## 核心特性
 

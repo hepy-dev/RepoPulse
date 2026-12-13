@@ -8,9 +8,13 @@ English | [简体中文](./README.zh-CN.md)
 
 A lightweight, strictly read-only workspace dashboard for macOS that unifies multi-repo Git activity, code health checkup tracking, and project TODOs inside a ~1.2 MB native Swift `WKWebView` shell.
 
-| Light Mode | Dark Mode |
-| :---: | :---: |
-| ![RepoPulse Light Mode](./docs/preview-light.png) | ![RepoPulse Dark Mode](./docs/preview-dark.png) |
+**Light Mode**
+
+![RepoPulse Light Mode](./docs/preview-light.png)
+
+**Dark Mode**
+
+![RepoPulse Dark Mode](./docs/preview-dark.png)
 
 ## Key Features
 
