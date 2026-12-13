@@ -20,6 +20,7 @@ import type {
 import {
   buildRepoSummary,
   DEFAULT_HISTORY_LIMIT,
+  emptyRemoteStatus,
   isUnderForbiddenPath,
   loadCachedRepoRecord,
   readRepoDetail,
@@ -193,6 +194,8 @@ function defaultAttentionScore(repo: RepoSummaryItem): number {
   else if (repo.healthState === "cooldown") score += 120;
   else if (repo.healthState === "never") score += 80;
   else score += 40;
+  if (repo.remote.behind > 0) score += 30;
+  else if (repo.remote.ahead > 0) score += 10;
   if (repo.dirty) score += 20;
   return score;
 }
@@ -263,6 +266,7 @@ export async function scanWorkspaceOverview(params: {
         name: item.repo.name,
         path: item.repo.path,
         branch: "unknown",
+        remote: emptyRemoteStatus(),
         dirty: false,
         dirtyCount: 0,
         totalCommits: 0,
@@ -316,6 +320,8 @@ export async function scanWorkspaceOverview(params: {
       visibleRepos: visibleRepos.length,
       hiddenRepos: repos.length - visibleRepos.length,
       dueRepos: visibleRepos.filter((repo) => repo.healthState === "due").length,
+      behindRepos: visibleRepos.filter((repo) => repo.remote.behind > 0).length,
+      aheadRepos: visibleRepos.filter((repo) => repo.remote.ahead > 0).length,
       active7dRepos: visibleRepos.filter((repo) => repo.commits7d > 0).length,
       commits7d: visibleRepos.reduce((sum, repo) => sum + repo.commits7d, 0),
       commits30d: visibleRepos.reduce((sum, repo) => sum + repo.commits30d, 0),

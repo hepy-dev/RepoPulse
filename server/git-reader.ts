@@ -14,8 +14,10 @@ import {
 import type {
   HealthLedgerData,
   LastHealthMarker,
+  RemoteSyncState,
   RepoCommit,
   RepoDetailSnapshot,
+  RepoRemoteStatus,
   RepoSummaryItem,
   TodoLedgerData,
 } from "../src/lib/types.ts";
@@ -50,12 +52,112 @@ export interface RepoFingerprint {
   branch: string;
   headHash: string;
   unborn: boolean;
+  lastFetchAt: string | null;
   digest: string;
+}
+
+export interface ParsedGitStatusV2 {
+  dirtyCount: number;
+  dirty: boolean;
+  unborn: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  hasAb: boolean;
+}
+
+export function emptyRemoteStatus(): RepoRemoteStatus {
+  return {
+    state: "no-remote",
+    hasRemote: false,
+    remotes: [],
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    lastFetchAt: null,
+  };
+}
+
+export function parseGitStatusPorcelainV2(raw: string): ParsedGitStatusV2 {
+  let dirtyCount = 0;
+  let unborn = false;
+  let upstream: string | null = null;
+  let ahead = 0;
+  let behind = 0;
+  let hasAb = false;
+
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trimEnd();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("# ")) {
+      if (trimmed === "# branch.oid (initial)") {
+        unborn = true;
+      } else if (trimmed.startsWith("# branch.upstream ")) {
+        upstream = trimmed.slice("# branch.upstream ".length).trim() || null;
+      } else if (trimmed.startsWith("# branch.ab ")) {
+        const match = /^\+(\d+)\s+-(\d+)$/.exec(trimmed.slice("# branch.ab ".length).trim());
+        if (match) {
+          ahead = Number.parseInt(match[1], 10);
+          behind = Number.parseInt(match[2], 10);
+          hasAb = true;
+        }
+      }
+      continue;
+    }
+    dirtyCount += 1;
+  }
+
+  return {
+    dirtyCount,
+    dirty: dirtyCount > 0,
+    unborn,
+    upstream,
+    ahead,
+    behind,
+    hasAb,
+  };
+}
+
+export function buildRemoteStatus(params: {
+  status: ParsedGitStatusV2;
+  remotes: string[];
+  unborn: boolean;
+  lastFetchAt: string | null;
+}): RepoRemoteStatus {
+  const { status, remotes, lastFetchAt } = params;
+  const isUnborn = params.unborn || status.unborn;
+  const hasRemote = remotes.length > 0;
+  const upstream = status.upstream;
+
+  let state: RemoteSyncState;
+  if (upstream && status.hasAb) {
+    if (status.ahead > 0 && status.behind > 0) state = "diverged";
+    else if (status.behind > 0) state = "behind";
+    else if (status.ahead > 0) state = "ahead";
+    else state = "synced";
+  } else if (upstream && !isUnborn) {
+    state = "gone";
+  } else if (hasRemote) {
+    state = "no-upstream";
+  } else {
+    state = "no-remote";
+  }
+
+  return {
+    state,
+    hasRemote,
+    remotes,
+    upstream,
+    ahead: status.hasAb ? status.ahead : 0,
+    behind: status.hasAb ? status.behind : 0,
+    lastFetchAt,
+  };
 }
 
 interface CachedRepoRecord {
   digest: string;
   branch: string;
+  remote: RepoRemoteStatus;
   totalCommits: number;
   truncated: boolean;
   dirty: boolean;
@@ -141,13 +243,83 @@ async function readRefHash(dirs: ResolvedGitDirs, refName: string): Promise<stri
   return null;
 }
 
-async function statStamp(filePath: string): Promise<string> {
+async function statFileMeta(filePath: string): Promise<{ stamp: string; mtimeMs: number | null }> {
   try {
     const st = await lstat(filePath);
-    if (st.isSymbolicLink() || !st.isFile()) return "missing";
-    return `${st.size}:${Math.round(st.mtimeMs)}`;
+    if (st.isSymbolicLink() || !st.isFile()) return { stamp: "missing", mtimeMs: null };
+    return { stamp: `${st.size}:${Math.round(st.mtimeMs)}`, mtimeMs: st.mtimeMs };
   } catch {
-    return "missing";
+    return { stamp: "missing", mtimeMs: null };
+  }
+}
+
+async function statStamp(filePath: string): Promise<string> {
+  return (await statFileMeta(filePath)).stamp;
+}
+
+function parseBranchTrackingRefFromConfig(configRaw: string, branch: string): string | null {
+  if (!branch || branch === "detached") return null;
+  let inTargetSection = false;
+  let remote: string | null = null;
+  let merge: string | null = null;
+
+  for (const rawLine of configRaw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+
+    if (line.startsWith("[")) {
+      const sectionMatch = /^\[\s*branch\s+"((?:\\.|[^"\\])*)"\s*\]$/i.exec(line);
+      if (sectionMatch) {
+        const sectionBranch = sectionMatch[1].replace(/\\(.)/g, "$1");
+        inTargetSection = sectionBranch === branch;
+      } else {
+        inTargetSection = false;
+      }
+      continue;
+    }
+
+    if (!inTargetSection) continue;
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim().toLowerCase();
+    let value = line.slice(eqIdx + 1).trim();
+    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+      value = value.slice(1, -1).replace(/\\(.)/g, "$1");
+    } else {
+      const commentIdx = value.search(/\s+[#;]/);
+      if (commentIdx >= 0) value = value.slice(0, commentIdx).trim();
+    }
+
+    if (key === "remote") remote = value;
+    else if (key === "merge") merge = value;
+  }
+
+  if (!remote || !merge) return null;
+  if (remote === ".") {
+    return merge.startsWith("refs/") ? merge : `refs/heads/${merge}`;
+  }
+  const shortMerge = merge.startsWith("refs/heads/")
+    ? merge.slice("refs/heads/".length)
+    : merge;
+  return `refs/remotes/${remote}/${shortMerge}`;
+}
+
+async function readUpstreamRefHashFromConfig(
+  dirs: ResolvedGitDirs,
+  branch: string,
+): Promise<string> {
+  if (!branch || branch === "detached") return "none";
+  try {
+    const configPath = path.join(dirs.commonDir, "config");
+    const st = await lstat(configPath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_DOC_BYTES) return "none";
+    const configRaw = await readFile(configPath, "utf8");
+    const trackingRef = parseBranchTrackingRefFromConfig(configRaw, branch);
+    if (!trackingRef) return "none";
+    const hash = await readRefHash(dirs, trackingRef);
+    return `${trackingRef}:${hash ?? "missing"}`;
+  } catch {
+    return "none";
   }
 }
 
@@ -194,18 +366,42 @@ export async function peekRepoFingerprint(repoRoot: string): Promise<RepoFingerp
     throw new Error("无法识别当前 Git HEAD 状态。");
   }
 
-  const [indexStamp, healthStamp, todoStamp] = await Promise.all([
+  const [
+    indexStamp,
+    configStamp,
+    packedRefsStamp,
+    gitFetchMeta,
+    commonFetchMeta,
+    upstreamRefStamp,
+    healthStamp,
+    todoStamp,
+  ] = await Promise.all([
     statStamp(path.join(dirs.gitDir, "index")),
+    statStamp(path.join(dirs.commonDir, "config")),
+    statStamp(path.join(dirs.commonDir, "packed-refs")),
+    statFileMeta(path.join(dirs.gitDir, "FETCH_HEAD")),
+    dirs.commonDir !== dirs.gitDir
+      ? statFileMeta(path.join(dirs.commonDir, "FETCH_HEAD"))
+      : Promise.resolve({ stamp: "same", mtimeMs: null }),
+    readUpstreamRefHashFromConfig(dirs, branch),
     statStamp(path.join(repoRoot, "CODE_HEALTH.md")),
     statStamp(path.join(repoRoot, "TODO.md")),
   ]);
 
+  const latestFetchMs =
+    gitFetchMeta.mtimeMs !== null && commonFetchMeta.mtimeMs !== null
+      ? Math.max(gitFetchMeta.mtimeMs, commonFetchMeta.mtimeMs)
+      : (gitFetchMeta.mtimeMs ?? commonFetchMeta.mtimeMs);
+  const lastFetchAt = latestFetchMs !== null ? new Date(latestFetchMs).toISOString() : null;
+
   const digest = createHash("sha1")
-    .update(`${branch}\0${headHash}\0${indexStamp}\0${healthStamp}\0${todoStamp}`)
+    .update(
+      `${branch}\0${headHash}\0${indexStamp}\0${configStamp}\0${packedRefsStamp}\0${gitFetchMeta.stamp}\0${commonFetchMeta.stamp}\0${upstreamRefStamp}\0${healthStamp}\0${todoStamp}`,
+    )
     .digest("hex")
     .slice(0, 16);
 
-  return { branch, headHash, unborn, digest };
+  return { branch, headHash, unborn, lastFetchAt, digest };
 }
 
 async function runGitReadOnly(repoRoot: string, args: string[]): Promise<string> {
@@ -253,11 +449,12 @@ export async function loadCachedRepoRecord(
   let totalCommits = 0;
   let dirty = false;
   let dirtyCount = 0;
+  let remote: RepoRemoteStatus = emptyRemoteStatus();
   let readError: string | null = null;
 
   if (!fp.unborn) {
     try {
-      const [logOutput, countOutput, statusOutput] = await Promise.all([
+      const [logOutput, countOutput, statusOutput, remoteOutput] = await Promise.all([
         runGitReadOnly(resolvedRoot, [
           "log",
           "--no-merges",
@@ -269,9 +466,13 @@ export async function loadCachedRepoRecord(
           `--format=${GIT_LOG_FORMAT}`,
         ]),
         runGitReadOnly(resolvedRoot, ["rev-list", "--count", "--no-merges", "HEAD"]),
-        runGitReadOnly(resolvedRoot, ["status", "--porcelain", "--untracked-files=normal"]).catch(
-          () => "",
-        ),
+        runGitReadOnly(resolvedRoot, [
+          "status",
+          "--porcelain=v2",
+          "--branch",
+          "--untracked-files=normal",
+        ]).catch(() => ""),
+        runGitReadOnly(resolvedRoot, ["remote"]).catch(() => ""),
       ]);
 
       commits = parseGitLogNumstat(logOutput);
@@ -281,25 +482,46 @@ export async function loadCachedRepoRecord(
           ? parsedCount
           : commits.length;
 
-      const statusLines = statusOutput
+      const parsedStatus = parseGitStatusPorcelainV2(statusOutput);
+      const remotes = remoteOutput
         .split(/\r?\n/)
-        .map((line) => line.trimEnd())
+        .map((line) => line.trim())
         .filter(Boolean);
-      dirtyCount = statusLines.length;
-      dirty = dirtyCount > 0;
+      dirtyCount = parsedStatus.dirtyCount;
+      dirty = parsedStatus.dirty;
+      remote = buildRemoteStatus({
+        status: parsedStatus,
+        remotes,
+        unborn: false,
+        lastFetchAt: fp.lastFetchAt,
+      });
     } catch (error) {
       readError = error instanceof Error ? error.message : "读取 Git 历史失败";
     }
   } else {
     try {
-      const statusOutput = await runGitReadOnly(resolvedRoot, [
-        "status",
-        "--porcelain",
-        "--untracked-files=normal",
+      const [statusOutput, remoteOutput] = await Promise.all([
+        runGitReadOnly(resolvedRoot, [
+          "status",
+          "--porcelain=v2",
+          "--branch",
+          "--untracked-files=normal",
+        ]),
+        runGitReadOnly(resolvedRoot, ["remote"]).catch(() => ""),
       ]);
-      const statusLines = statusOutput.split(/\r?\n/).filter((line) => line.trim());
-      dirtyCount = statusLines.length;
-      dirty = dirtyCount > 0;
+      const parsedStatus = parseGitStatusPorcelainV2(statusOutput);
+      const remotes = remoteOutput
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      dirtyCount = parsedStatus.dirtyCount;
+      dirty = parsedStatus.dirty;
+      remote = buildRemoteStatus({
+        status: parsedStatus,
+        remotes,
+        unborn: true,
+        lastFetchAt: fp.lastFetchAt,
+      });
     } catch {
       // Ignore unborn status errors
     }
@@ -308,6 +530,7 @@ export async function loadCachedRepoRecord(
   const record: CachedRepoRecord = {
     digest: fp.digest,
     branch: fp.branch,
+    remote,
     totalCommits,
     truncated: totalCommits > commits.length,
     dirty,
@@ -454,6 +677,7 @@ export function buildRepoSummary(params: {
     name,
     path: repoPath,
     branch: record.branch,
+    remote: record.remote,
     dirty: record.dirty,
     dirtyCount: record.dirtyCount,
     totalCommits: record.totalCommits,

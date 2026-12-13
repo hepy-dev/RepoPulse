@@ -26,6 +26,8 @@ export function AppHeader({
   workspaceRoot,
   visibleRepoCount,
   dueRepoCount,
+  behindRepoCount,
+  aheadRepoCount,
   preferences,
   refreshing,
   theme,
@@ -38,6 +40,8 @@ export function AppHeader({
   workspaceRoot: string | null;
   visibleRepoCount: number;
   dueRepoCount: number;
+  behindRepoCount: number;
+  aheadRepoCount: number;
   preferences: UserPreferences;
   refreshing: boolean;
   theme: ThemeMode;
@@ -91,6 +95,8 @@ export function AppHeader({
                   <span className="hidden truncate text-xs text-muted-foreground tabular-nums sm:inline">
                     {visibleRepoCount} 个仓库
                     {dueRepoCount > 0 ? ` · ${dueRepoCount} 待体检` : " · 均在冷却期内"}
+                    {behindRepoCount > 0 ? ` · ${behindRepoCount} 落后远端` : ""}
+                    {aheadRepoCount > 0 ? ` · ${aheadRepoCount} 待推送` : ""}
                   </span>
                 )}
               </div>

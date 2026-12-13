@@ -17,6 +17,7 @@ import { SkeletonCard, useDelayedLoading } from "@/components/ui/skeleton-card";
 import { revealRepoInFinder } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/git-analytics";
 import type { RepoDetailSnapshot, RepoHealthState } from "@/lib/types";
+import { formatRemoteMetaNote, RemoteSyncBadge } from "./remote-sync-badge";
 import { RepoHealthTab } from "./repo-health-tab";
 import { RepoHistoryTab } from "./repo-history-tab";
 import { RepoTodoTab } from "./repo-todo-tab";
@@ -110,15 +111,16 @@ export function RepoDetailPage({
   return (
     <div className="rp-fade-in grid gap-4">
       <section className="grid gap-3 rounded-xl border border-border bg-card p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="grid min-w-0 gap-1.5">
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="grid min-w-0 flex-1 gap-1.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               <h2 className="text-base font-semibold text-foreground">{summary.name}</h2>
               <Badge variant={stateBadge.variant}>{stateBadge.label}</Badge>
               <span className="inline-flex items-center gap-1 rounded-md bg-surface-sunken px-2 py-0.5 font-mono text-xs text-muted-foreground">
                 <GitBranch aria-hidden="true" className="size-3" />
                 <span>{summary.branch}</span>
               </span>
+              <RemoteSyncBadge remote={summary.remote} mode="pill" />
               {summary.dirty && (
                 <Badge variant="outline">未提交 {summary.dirtyCount}</Badge>
               )}
@@ -140,11 +142,12 @@ export function RepoDetailPage({
                 {summary.totalCommitsSinceHealth} 次）
               </span>
               <span>最近提交于 {formatRelativeTime(summary.latestCommitAt)}</span>
+              <span>{formatRemoteMetaNote(summary.remote)}</span>
               {summary.todoOpenCount > 0 && <span>待办 {summary.todoOpenCount} 项</span>}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <CopyButton
               value={healthPrompt}
               label="复制体检口令"

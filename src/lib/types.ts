@@ -10,6 +10,25 @@ export type RepoHealthState = "due" | "streak" | "cooldown" | "quiet" | "never";
 
 export type HealthBadgeTone = "healthy" | "incremental" | "warning" | "danger" | "neutral";
 
+export type RemoteSyncState =
+  | "synced"
+  | "ahead"
+  | "behind"
+  | "diverged"
+  | "no-upstream"
+  | "no-remote"
+  | "gone";
+
+export interface RepoRemoteStatus {
+  state: RemoteSyncState;
+  hasRemote: boolean;
+  remotes: string[];
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  lastFetchAt: string | null;
+}
+
 export interface CommitFileChange {
   path: string;
   additions: number;
@@ -86,6 +105,7 @@ export interface RepoSummaryItem {
   name: string;
   path: string;
   branch: string;
+  remote: RepoRemoteStatus;
   dirty: boolean;
   dirtyCount: number;
   totalCommits: number;
@@ -156,6 +176,8 @@ export interface WorkspaceOverviewSnapshot {
     visibleRepos: number;
     hiddenRepos: number;
     dueRepos: number;
+    behindRepos: number;
+    aheadRepos: number;
     active7dRepos: number;
     commits7d: number;
     commits30d: number;

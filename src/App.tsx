@@ -5,6 +5,7 @@ import { OverviewPage } from "@/components/pulse/overview-page";
 import { RepoDetailPage } from "@/components/pulse/repo-detail-page";
 import { Button } from "@/components/ui/button";
 import { SkeletonCard, useDelayedLoading } from "@/components/ui/skeleton-card";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useRepoDetail, useWorkspaceOverview } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import type { DensityMode, UserPreferences } from "@/lib/types";
@@ -180,20 +181,23 @@ export function App() {
   }, [overview, detail, selectedRepoId]);
 
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      <AppHeader
-        selectedRepoName={selectedRepoId}
-        workspaceRoot={overview.snapshot?.workspaceRoot ?? null}
-        visibleRepoCount={overview.snapshot?.stats.visibleRepos ?? 0}
-        dueRepoCount={overview.snapshot?.stats.dueRepos ?? 0}
-        preferences={preferences}
-        refreshing={overview.refreshing || detail.refreshing}
-        theme={theme}
-        onBack={goOverview}
-        onRefresh={handleRefresh}
-        onToggleTheme={toggleTheme}
-        onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
-      />
+    <TooltipProvider delay={180}>
+      <div className="min-h-dvh bg-background text-foreground">
+        <AppHeader
+          selectedRepoName={selectedRepoId}
+          workspaceRoot={overview.snapshot?.workspaceRoot ?? null}
+          visibleRepoCount={overview.snapshot?.stats.visibleRepos ?? 0}
+          dueRepoCount={overview.snapshot?.stats.dueRepos ?? 0}
+          behindRepoCount={overview.snapshot?.stats.behindRepos ?? 0}
+          aheadRepoCount={overview.snapshot?.stats.aheadRepos ?? 0}
+          preferences={preferences}
+          refreshing={overview.refreshing || detail.refreshing}
+          theme={theme}
+          onBack={goOverview}
+          onRefresh={handleRefresh}
+          onToggleTheme={toggleTheme}
+          onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
+        />
 
       <main className="mx-auto max-w-5xl px-4 py-5 pb-12 sm:px-6">
         {selectedRepoId ? (
@@ -258,6 +262,7 @@ export function App() {
           )}
         </div>
       )}
-    </div>
+      </div>
+    </TooltipProvider>
   );
 }

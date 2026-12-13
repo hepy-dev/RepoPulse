@@ -1,4 +1,4 @@
-import type { HTMLAttributes } from "react";
+import type { ComponentProps } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
@@ -12,6 +12,8 @@ const badgeVariants = cva(
         outline: "border-border bg-transparent text-foreground-secondary",
         warning:
           "border-[color-mix(in_oklch,var(--warning)_28%,transparent)] bg-[color-mix(in_oklch,var(--warning)_11%,transparent)] text-warning",
+        info:
+          "border-[color-mix(in_oklch,var(--info)_28%,transparent)] bg-[color-mix(in_oklch,var(--info)_10%,transparent)] text-info",
         success:
           "border-[color-mix(in_oklch,var(--success)_28%,transparent)] bg-[color-mix(in_oklch,var(--success)_10%,transparent)] text-success",
         destructive:
@@ -25,7 +27,7 @@ const badgeVariants = cva(
 );
 
 export interface BadgeProps
-  extends HTMLAttributes<HTMLSpanElement>,
+  extends ComponentProps<"span">,
     VariantProps<typeof badgeVariants> {}
 
 export function Badge({ className, variant, ...props }: BadgeProps) {

@@ -14,10 +14,18 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { WorkspaceActivityHeatmap } from "./activity-heatmap";
+import {
+  isRemoteAttention,
+  RemoteSyncBadge,
+  remoteSearchKeywords,
+} from "./remote-sync-badge";
 import { Sparkline } from "./sparkline";
 
-type FilterMode = "all" | "due" | "active";
+type FilterMode = "all" | "due" | "unsynced" | "active";
 type SortMode = "attention" | "recent" | "name";
+
+const COMPACT_GRID_COLS =
+  "grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[minmax(0,1.35fr)_140px_132px_56px_40px_52px] md:grid-cols-[minmax(0,1.35fr)_96px_140px_132px_56px_40px_52px]";
 
 const DENSITY_OPTIONS = [
   { value: "hybrid" as const, label: "混合" },
@@ -149,6 +157,7 @@ function DueFocusCard({
               : "未曾体检"}
           </span>
           <span className="shrink-0">· {formatRelativeTime(repo.latestCommitAt)}</span>
+          <RemoteSyncBadge remote={repo.remote} mode="compact" className="shrink-0" />
           {repo.todoOpenCount > 0 && (
             <span className="shrink-0">· 待办 {repo.todoOpenCount}</span>
           )}
@@ -199,6 +208,7 @@ function EditorialCard({
             {repo.branch}
             {repo.dirty ? ` · 未提交 ${repo.dirtyCount}` : ""}
           </code>
+          <RemoteSyncBadge remote={repo.remote} mode="pill" />
         </div>
 
         <div className="flex items-center gap-2.5 text-xs whitespace-nowrap tabular-nums">
@@ -269,15 +279,15 @@ function CompactRepoRow({
   const compactLabel = shortHealthLabel(repo.lastHealthLabel);
 
   return (
-    <div className="group/repo rp-row-hover grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 text-xs sm:grid-cols-[minmax(0,1.35fr)_148px_138px_60px_44px_52px]">
-      <div className="flex min-w-0 items-center gap-2">
+    <div className={cn("group/repo rp-row-hover px-3 py-2 text-xs", COMPACT_GRID_COLS)}>
+      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden sm:gap-2">
         <StatusDot warn={meta.isWarn} />
         <Button
           type="button"
           variant="link"
           size="xs"
           onClick={() => onSelect(repo.id)}
-          className="h-auto min-w-0 justify-start px-0 text-xs font-medium text-foreground hover:no-underline"
+          className="h-auto min-w-0 shrink justify-start px-0 text-xs font-medium text-foreground hover:no-underline"
         >
           <span className="truncate">{repo.name}</span>
         </Button>
@@ -287,11 +297,18 @@ function CompactRepoRow({
         <span className="hidden truncate text-muted-foreground sm:inline">
           {formatRelativeTime(repo.latestCommitAt)}
         </span>
+        {isRemoteAttention(repo.remote) && (
+          <RemoteSyncBadge remote={repo.remote} mode="compact" className="shrink-0 md:hidden" />
+        )}
         {repo.dirty && (
-          <span className="hidden rounded bg-surface-sunken px-1 py-0.5 text-xs text-muted-foreground md:inline">
+          <span className="hidden shrink-0 whitespace-nowrap rounded bg-surface-sunken px-1 py-0.5 text-xs text-muted-foreground lg:inline">
             未提交
           </span>
         )}
+      </div>
+
+      <div className="hidden min-w-0 items-center md:flex">
+        <RemoteSyncBadge remote={repo.remote} mode="inline" />
       </div>
 
       <span className="truncate text-muted-foreground tabular-nums">
@@ -370,8 +387,13 @@ export function OverviewPage({
         count: visibleRepos.filter((r) => r.healthState === "due").length,
       },
       {
+        value: "unsynced" as const,
+        label: "待同步",
+        count: visibleRepos.filter((r) => isRemoteAttention(r.remote)).length,
+      },
+      {
         value: "active" as const,
-        label: "近 7 天活跃",
+        label: "近 7 天",
         count: visibleRepos.filter((r) => r.commits7d > 0).length,
       },
     ],
@@ -382,9 +404,10 @@ export function OverviewPage({
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const list = visibleRepos.filter((repo) => {
       if (filter === "due" && repo.healthState !== "due") return false;
+      if (filter === "unsynced" && !isRemoteAttention(repo.remote)) return false;
       if (filter === "active" && repo.commits7d <= 0) return false;
       if (terms.length > 0) {
-        const hay = `${repo.name} ${repo.branch} ${repo.lastHealthLabel ?? ""} ${repo.lastHealthSummary ?? ""}`.toLowerCase();
+        const hay = `${repo.name} ${repo.branch} ${remoteSearchKeywords(repo.remote)} ${repo.lastHealthLabel ?? ""} ${repo.lastHealthSummary ?? ""}`.toLowerCase();
         if (!terms.every((term) => hay.includes(term))) return false;
       }
       return true;
@@ -551,7 +574,7 @@ export function OverviewPage({
             value={filter}
             onChange={setFilter}
           />
-          <div className="relative w-full sm:w-56">
+          <div className="relative w-full sm:w-52">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -667,8 +690,14 @@ export function OverviewPage({
                 </h2>
               </div>
               <div className="overflow-hidden rounded-xl border border-border bg-card">
-                <div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_auto] items-center gap-2 border-b border-border px-3 py-1.5 text-xs font-medium text-muted-foreground sm:grid-cols-[minmax(0,1.35fr)_148px_138px_60px_44px_52px]">
+                <div
+                  className={cn(
+                    "border-b border-border px-3 py-1.5 text-xs font-medium text-muted-foreground",
+                    COMPACT_GRID_COLS,
+                  )}
+                >
                   <span>项目</span>
+                  <span className="hidden md:block">远端</span>
                   <span>上次体检</span>
                   <span className="text-right sm:text-left">体检后提交</span>
                   <span className="hidden text-right sm:block">近 8 周</span>
@@ -693,8 +722,14 @@ export function OverviewPage({
         </div>
       ) : density === "dense" ? (
         <div className="overflow-hidden rounded-xl border border-border bg-card">
-          <div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_auto] items-center gap-2 border-b border-border px-3 py-2 text-xs font-medium text-muted-foreground sm:grid-cols-[minmax(0,1.35fr)_148px_138px_60px_44px_52px]">
+          <div
+            className={cn(
+              "border-b border-border px-3 py-2 text-xs font-medium text-muted-foreground",
+              COMPACT_GRID_COLS,
+            )}
+          >
             <span>项目</span>
+            <span className="hidden md:block">远端</span>
             <span>上次体检</span>
             <span className="text-right sm:text-left">体检后代码提交</span>
             <span className="hidden text-right sm:block">近 8 周</span>

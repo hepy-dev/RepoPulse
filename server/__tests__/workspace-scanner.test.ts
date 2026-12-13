@@ -5,10 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
+  buildRemoteStatus,
   clearRepoCache,
   ICLOUD_FORBIDDEN,
   isUnderForbiddenPath,
   loadCachedRepoRecord,
+  parseGitStatusPorcelainV2,
 } from "../git-reader.ts";
 import { DEFAULT_PREFERENCES } from "../preferences.ts";
 import {
@@ -208,8 +210,171 @@ describe("workspace-scanner (real temporary git repos)", () => {
       assert.equal(unbornSummary.dirty, true);
       assert.equal(unbornSummary.dirtyCount, 1);
       assert.equal(unbornSummary.healthState, "never");
+      assert.equal(unbornSummary.remote.state, "no-remote");
     } finally {
       await rm(edgeWs, { recursive: true, force: true });
+    }
+  });
+
+  it("parses porcelain v2 remote tracking status and invalidates cache after push/fetch", async () => {
+    // Pure parser checks
+    const divergedParsed = parseGitStatusPorcelainV2(
+      [
+        "# branch.oid 0123456789abcdef0123456789abcdef01234567",
+        "# branch.head main",
+        "# branch.upstream origin/main",
+        "# branch.ab +2 -3",
+        "1 .M N... 100644 100644 100644 a b src/app.ts",
+        "? src/untracked.ts",
+      ].join("\n"),
+    );
+    assert.equal(divergedParsed.dirtyCount, 2);
+    assert.equal(divergedParsed.upstream, "origin/main");
+    assert.equal(divergedParsed.ahead, 2);
+    assert.equal(divergedParsed.behind, 3);
+    assert.equal(
+      buildRemoteStatus({
+        status: divergedParsed,
+        remotes: ["origin"],
+        unborn: false,
+        lastFetchAt: "2026-12-13T08:00:00.000Z",
+      }).state,
+      "diverged",
+    );
+
+    const goneParsed = parseGitStatusPorcelainV2(
+      [
+        "# branch.oid 0123456789abcdef0123456789abcdef01234567",
+        "# branch.head feat/old",
+        "# branch.upstream origin/feat/old",
+      ].join("\n"),
+    );
+    assert.equal(
+      buildRemoteStatus({
+        status: goneParsed,
+        remotes: ["origin"],
+        unborn: false,
+        lastFetchAt: null,
+      }).state,
+      "gone",
+    );
+
+    // Real temporary bare remote + workspace repos
+    const remoteRoot = await mkdtemp(path.join(os.tmpdir(), "repopulse-remote-"));
+    const bareDir = path.join(remoteRoot, "origin.git");
+    const wsDir = path.join(remoteRoot, "workspace");
+    const peerDir = path.join(remoteRoot, "peer-clone");
+    await mkdir(bareDir, { recursive: true });
+    await mkdir(wsDir, { recursive: true });
+
+    try {
+      runGit(bareDir, ["init", "--bare", "-b", "main"]);
+
+      // Seed repo and push initial commit to bare remote
+      const repoSynced = path.join(wsDir, "repo-tracked");
+      runGit(wsDir, ["clone", bareDir, repoSynced]);
+      await mkdir(path.join(repoSynced, "src"), { recursive: true });
+      await writeFile(path.join(repoSynced, "src/index.ts"), "export const v = 1;\n");
+      commitAt(repoSynced, "2026-12-10T10:00:00+08:00", "feat: initial");
+      runGit(repoSynced, ["push", "-u", "origin", "main"]);
+
+      // 1) Synced state
+      const scan1 = await scanWorkspaceOverview({
+        workspaceRoot: wsDir,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      const r1 = scan1.snapshot.repos[0];
+      assert.equal(r1.remote.state, "synced");
+      assert.equal(r1.remote.upstream, "origin/main");
+      assert.equal(r1.remote.ahead, 0);
+      assert.equal(r1.remote.behind, 0);
+      assert.equal(scan1.snapshot.stats.aheadRepos, 0);
+      assert.equal(scan1.snapshot.stats.behindRepos, 0);
+
+      // 2) Local commit -> ahead 1
+      await writeFile(path.join(repoSynced, "src/index.ts"), "export const v = 2;\n");
+      commitAt(repoSynced, "2026-12-11T10:00:00+08:00", "feat: local unpushed");
+      const scan2 = await scanWorkspaceOverview({
+        workspaceRoot: wsDir,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      const r2 = scan2.snapshot.repos[0];
+      assert.equal(r2.remote.state, "ahead");
+      assert.equal(r2.remote.ahead, 1);
+      assert.equal(r2.remote.behind, 0);
+      assert.equal(scan2.snapshot.stats.aheadRepos, 1);
+
+      // 3) Push without changing HEAD/index -> fingerprint must invalidate cache back to synced
+      runGit(repoSynced, ["push"]);
+      const scan3 = await scanWorkspaceOverview({
+        workspaceRoot: wsDir,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      assert.notEqual(scan3.etag, scan2.etag);
+      assert.equal(scan3.snapshot.repos[0].remote.state, "synced");
+      assert.equal(scan3.snapshot.repos[0].remote.ahead, 0);
+
+      // 4) Peer pushes 2 commits, local runs fetch (HEAD/index unchanged) -> cache invalidates to behind 2
+      runGit(remoteRoot, ["clone", bareDir, peerDir]);
+      await writeFile(path.join(peerDir, "src/peer.ts"), "export const p = 1;\n");
+      commitAt(peerDir, "2026-12-12T10:00:00+08:00", "feat: peer 1");
+      await writeFile(path.join(peerDir, "src/peer.ts"), "export const p = 2;\n");
+      commitAt(peerDir, "2026-12-12T11:00:00+08:00", "feat: peer 2");
+      runGit(peerDir, ["push"]);
+
+      runGit(repoSynced, ["fetch"]);
+      const scan4 = await scanWorkspaceOverview({
+        workspaceRoot: wsDir,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      assert.notEqual(scan4.etag, scan3.etag);
+      assert.equal(scan4.snapshot.repos[0].remote.state, "behind");
+      assert.equal(scan4.snapshot.repos[0].remote.behind, 2);
+      assert.ok(scan4.snapshot.repos[0].remote.lastFetchAt);
+      assert.equal(scan4.snapshot.stats.behindRepos, 1);
+
+      // 5) Local commit while behind -> diverged +1 -2
+      await writeFile(path.join(repoSynced, "src/local.ts"), "export const l = 1;\n");
+      commitAt(repoSynced, "2026-12-12T12:00:00+08:00", "feat: diverge locally");
+      const scan5 = await scanWorkspaceOverview({
+        workspaceRoot: wsDir,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      assert.equal(scan5.snapshot.repos[0].remote.state, "diverged");
+      assert.equal(scan5.snapshot.repos[0].remote.ahead, 1);
+      assert.equal(scan5.snapshot.repos[0].remote.behind, 2);
+      assert.equal(scan5.snapshot.stats.aheadRepos, 1);
+      assert.equal(scan5.snapshot.stats.behindRepos, 1);
+
+      // 6) Branch without upstream (has remote) -> no-upstream
+      runGit(repoSynced, ["checkout", "-b", "feat/local-only"]);
+      const scan6 = await scanWorkspaceOverview({
+        workspaceRoot: wsDir,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      assert.equal(scan6.snapshot.repos[0].remote.state, "no-upstream");
+      assert.equal(scan6.snapshot.repos[0].remote.hasRemote, true);
+      assert.deepEqual(scan6.snapshot.repos[0].remote.remotes, ["origin"]);
+
+      // 7) Push branch, delete on remote, fetch --prune -> gone
+      runGit(repoSynced, ["push", "-u", "origin", "feat/local-only"]);
+      runGit(bareDir, ["branch", "-D", "feat/local-only"]);
+      runGit(repoSynced, ["fetch", "--prune"]);
+      const scan7 = await scanWorkspaceOverview({
+        workspaceRoot: wsDir,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      assert.equal(scan7.snapshot.repos[0].remote.state, "gone");
+      assert.equal(scan7.snapshot.repos[0].remote.upstream, "origin/feat/local-only");
+    } finally {
+      await rm(remoteRoot, { recursive: true, force: true });
     }
   });
 });
