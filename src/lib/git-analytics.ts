@@ -595,6 +595,45 @@ export function buildSparkline8w(commits: readonly RepoCommit[], referenceDateKe
   return buckets;
 }
 
+export function selectCommitsSinceHealth(
+  commits: readonly RepoCommit[],
+  ledgerDate: string | null,
+): RepoCommit[] {
+  let lastHealthIndex = -1;
+  let lastHealthCommitDate: string | null = null;
+  for (let i = 0; i < commits.length; i += 1) {
+    if (commits[i].isHealth) {
+      lastHealthIndex = i;
+      lastHealthCommitDate = commits[i].date;
+      break;
+    }
+  }
+
+  // Strictly newer local CODE_HEALTH.md archive (e.g., public repo no-commit checkup) advances the anchor;
+  // same-day ledger + health commit keeps exact commit position so later same-day commits still count.
+  const useLedgerAnchor = Boolean(
+    ledgerDate && (!lastHealthCommitDate || ledgerDate > lastHealthCommitDate),
+  );
+
+  if (useLedgerAnchor && ledgerDate) {
+    const upperBound = lastHealthIndex >= 0 ? lastHealthIndex : commits.length;
+    const result: RepoCommit[] = [];
+    for (let i = 0; i < upperBound; i += 1) {
+      const commit = commits[i];
+      if (!commit.isHealth && commit.date > ledgerDate) {
+        result.push(commit);
+      }
+    }
+    return result;
+  }
+
+  if (lastHealthIndex >= 0) {
+    return commits.slice(0, lastHealthIndex);
+  }
+
+  return [...commits];
+}
+
 export function evaluateHealthState(params: {
   hasHealthRecord: boolean;
   prodCommitsSinceHealth: number;

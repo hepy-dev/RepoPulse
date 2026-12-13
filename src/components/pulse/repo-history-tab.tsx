@@ -21,6 +21,7 @@ import {
   groupCommitsByDay,
   matchesRepoCommit,
   resolveReferenceDateKey,
+  selectCommitsSinceHealth,
   summarizeCommitKinds,
   summarizeCommitModules,
 } from "@/lib/git-analytics";
@@ -207,11 +208,15 @@ export function RepoHistoryTab({
   commits,
   truncated,
   totalCommits,
+  hasHealthAnchor,
+  ledgerDate,
   onNotify,
 }: {
   commits: readonly RepoCommit[];
   truncated: boolean;
   totalCommits: number;
+  hasHealthAnchor: boolean;
+  ledgerDate: string | null;
   onNotify: (msg: string) => void;
 }) {
   const [range, setRange] = useState<HistoryRange>("30d");
@@ -229,15 +234,11 @@ export function RepoHistoryTab({
     [commits],
   );
 
-  const lastHealthIndex = useMemo(
-    () => commits.findIndex((commit) => commit.isHealth),
-    [commits],
-  );
-
   const commitsSinceHealth = useMemo(
-    () => (lastHealthIndex > 0 ? commits.slice(0, lastHealthIndex) : []),
-    [commits, lastHealthIndex],
+    () => (hasHealthAnchor ? selectCommitsSinceHealth(commits, ledgerDate) : []),
+    [commits, hasHealthAnchor, ledgerDate],
   );
+  const activeOnlySinceHealth = onlySinceHealth && commitsSinceHealth.length > 0;
 
   const rangeCounts = useMemo(
     () => ({
@@ -264,9 +265,9 @@ export function RepoHistoryTab({
 
   const scopeCommits = useMemo(() => {
     if (selectedDate) return commits.filter((c) => c.date === selectedDate);
-    if (onlySinceHealth && lastHealthIndex >= 0) return commitsSinceHealth;
+    if (activeOnlySinceHealth) return commitsSinceHealth;
     return filterCommitsByRange(commits, range, referenceDate);
-  }, [commits, range, referenceDate, selectedDate, onlySinceHealth, lastHealthIndex, commitsSinceHealth]);
+  }, [commits, range, referenceDate, selectedDate, activeOnlySinceHealth, commitsSinceHealth]);
 
   const kindSegments = useMemo(() => summarizeCommitKinds(scopeCommits), [scopeCommits]);
   const moduleSummaries = useMemo(() => summarizeCommitModules(scopeCommits, 8), [scopeCommits]);
@@ -290,7 +291,7 @@ export function RepoHistoryTab({
   }, [scopeCommits, selectedKind, selectedModule, query]);
 
   const hasFilters = Boolean(
-    selectedDate || onlySinceHealth || selectedKind || selectedModule || query.trim(),
+    selectedDate || activeOnlySinceHealth || selectedKind || selectedModule || query.trim(),
   );
   const effectiveLimit =
     hasFilters || range !== "all" ? filteredCommits.length : visibleLimit;
@@ -325,7 +326,7 @@ export function RepoHistoryTab({
 
   const scopeHeading = selectedDate
     ? selectedDate
-    : onlySinceHealth
+    : activeOnlySinceHealth
       ? "上次体检之后"
       : range === "7d"
         ? "最近 7 天"
@@ -469,12 +470,12 @@ export function RepoHistoryTab({
               }}
             />
 
-            {lastHealthIndex > 0 && (
+            {commitsSinceHealth.length > 0 && (
               <Button
                 type="button"
-                variant={onlySinceHealth ? "secondary" : "outline"}
+                variant={activeOnlySinceHealth ? "secondary" : "outline"}
                 size="sm"
-                aria-pressed={onlySinceHealth}
+                aria-pressed={activeOnlySinceHealth}
                 onClick={() => {
                   setOnlySinceHealth((prev) => !prev);
                   setSelectedDate(null);
@@ -525,7 +526,7 @@ export function RepoHistoryTab({
             <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground tabular-nums">
               <span>匹配 {filteredCommits.length} 次提交</span>
               {selectedDate && <Badge variant="secondary">日期：{selectedDate}</Badge>}
-              {onlySinceHealth && <Badge variant="warning">上次体检之后</Badge>}
+              {activeOnlySinceHealth && <Badge variant="warning">上次体检之后</Badge>}
               {selectedKind && (
                 <Badge variant="secondary">
                   类型：{commitKindMeta(selectedKind).label}

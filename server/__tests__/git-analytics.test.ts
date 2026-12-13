@@ -8,6 +8,7 @@ import {
   isHealthCommit,
   isProdCodePath,
   parseGitLogNumstat,
+  selectCommitsSinceHealth,
 } from "../../src/lib/git-analytics.ts";
 
 describe("git-analytics", () => {
@@ -165,5 +166,42 @@ describe("git-analytics", () => {
     assert.equal(scale.length, 5);
     assert.ok(scale.includes("add"));
     assert.ok(scale.includes("del"));
+  });
+
+  it("advances health anchor when local CODE_HEALTH.md date is strictly newer than last (health) commit", () => {
+    const raw = [
+      "\x1e1111111111111111111111111111111111111111\x1f1111111\x1f2026-12-12T16:00:00+08:00\x1ffeat: after local archive\x1f\x1d",
+      "10\t0\tsrc/new.ts",
+      "\x1e2222222222222222222222222222222222222222\x1f2222222\x1f2026-12-09T10:00:00+08:00\x1ffeat: before local archive\x1f\x1d",
+      "12\t0\tsrc/mid.ts",
+      "\x1e3333333333333333333333333333333333333333\x1f3333333\x1f2026-12-01T15:00:00+08:00\x1ffeat: same day after health commit\x1f\x1d",
+      "8\t0\tsrc/same-day.ts",
+      "\x1e4444444444444444444444444444444444444444\x1f4444444\x1f2026-12-01T10:00:00+08:00\x1ffix(health): older health commit\x1f\x1d",
+      "4\t2\tsrc/old.ts",
+    ].join("\n");
+    const commits = parseGitLogNumstat(raw);
+
+    // Same-day ledger keeps exact commit boundary so later same-day commits still count
+    assert.deepEqual(
+      selectCommitsSinceHealth(commits, "2026-12-01").map((c) => c.shortHash),
+      ["1111111", "2222222", "3333333"],
+    );
+
+    // Strictly newer local ledger archive (2026-12-10) resets prior commits and counts only > 2026-12-10
+    assert.deepEqual(
+      selectCommitsSinceHealth(commits, "2026-12-10").map((c) => c.shortHash),
+      ["1111111"],
+    );
+
+    // Local archive on latest commit day resets commits since health to 0
+    assert.deepEqual(selectCommitsSinceHealth(commits, "2026-12-12"), []);
+
+    // Without health commits, ledger date alone filters commits strictly after that date
+    const noHealthCommits = commits.slice(0, 3);
+    assert.deepEqual(
+      selectCommitsSinceHealth(noHealthCommits, "2026-12-09").map((c) => c.shortHash),
+      ["1111111"],
+    );
+    assert.equal(selectCommitsSinceHealth(noHealthCommits, null).length, 3);
   });
 });

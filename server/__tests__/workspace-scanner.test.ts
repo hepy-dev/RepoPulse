@@ -377,4 +377,68 @@ describe("workspace-scanner (real temporary git repos)", () => {
       await rm(remoteRoot, { recursive: true, force: true });
     }
   });
+
+  it("resets cooldown when local untracked CODE_HEALTH.md records a date newer than last (health) commit", async () => {
+    const localWs = await mkdtemp(path.join(os.tmpdir(), "repopulse-ledger-anchor-"));
+    try {
+      const repoDir = path.join(localWs, "public-oss");
+      await mkdir(path.join(repoDir, "src"), { recursive: true });
+      runGit(repoDir, ["init", "-b", "main"]);
+      await writeFile(path.join(repoDir, ".git/info/exclude"), "/CODE_HEALTH.md\n");
+
+      // Initial health commit + local excluded ledger on 2026-12-01
+      await writeFile(path.join(repoDir, "src/core.ts"), "export const n = 0;\n");
+      commitAt(repoDir, "2026-12-01T10:00:00+08:00", "fix(health): initial hardening");
+      await writeFile(
+        path.join(repoDir, "CODE_HEALTH.md"),
+        `# 代码体检台账\n\n## 历次记录\n- **2026-12-01** | \`整体健康\` | 业务 100L | 落地：初检 | 延后：无\n`,
+      );
+
+      // 6 prod commits -> due
+      for (let i = 1; i <= 6; i += 1) {
+        await writeFile(path.join(repoDir, "src/core.ts"), `export const n = ${i};\n`);
+        commitAt(repoDir, `2026-12-0${i + 1}T10:00:00+08:00`, `feat: step ${i}`);
+      }
+
+      const beforeArchive = await scanWorkspaceOverview({
+        workspaceRoot: localWs,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      assert.equal(beforeArchive.snapshot.repos[0].healthState, "due");
+      assert.equal(beforeArchive.snapshot.repos[0].prodCommitsSinceHealth, 6);
+
+      // Archive healthy checkup locally on 2026-12-08 without creating an empty commit
+      await writeFile(
+        path.join(repoDir, "CODE_HEALTH.md"),
+        `# 代码体检台账\n\n## 历次记录\n- **2026-12-08** | \`整体健康\` | 业务 120L | 落地：无（仅本地存档） | 延后：无\n- **2026-12-01** | \`整体健康\` | 业务 100L | 落地：初检 | 延后：无\n`,
+      );
+
+      const afterArchive = await scanWorkspaceOverview({
+        workspaceRoot: localWs,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      assert.notEqual(afterArchive.etag, beforeArchive.etag);
+      assert.equal(afterArchive.snapshot.repos[0].lastHealthDate, "2026-12-08");
+      assert.equal(afterArchive.snapshot.repos[0].prodCommitsSinceHealth, 0);
+      assert.equal(afterArchive.snapshot.repos[0].totalCommitsSinceHealth, 0);
+      assert.equal(afterArchive.snapshot.repos[0].healthState, "cooldown");
+      assert.equal(afterArchive.snapshot.repos[0].dirty, false);
+
+      // Subsequent commit after 2026-12-08 starts counting fresh from 1
+      await writeFile(path.join(repoDir, "src/core.ts"), "export const n = 7;\n");
+      commitAt(repoDir, "2026-12-10T10:00:00+08:00", "feat: step 7");
+      const afterNextCommit = await scanWorkspaceOverview({
+        workspaceRoot: localWs,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      assert.equal(afterNextCommit.snapshot.repos[0].prodCommitsSinceHealth, 1);
+      assert.equal(afterNextCommit.snapshot.repos[0].totalCommitsSinceHealth, 1);
+      assert.equal(afterNextCommit.snapshot.repos[0].healthState, "cooldown");
+    } finally {
+      await rm(localWs, { recursive: true, force: true });
+    }
+  });
 });

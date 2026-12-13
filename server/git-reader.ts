@@ -9,6 +9,7 @@ import {
   evaluateHealthState,
   formatLocalDateKey,
   parseGitLogNumstat,
+  selectCommitsSinceHealth,
   shiftDateKey,
 } from "../src/lib/git-analytics.ts";
 import type {
@@ -577,11 +578,6 @@ export function buildRepoSummary(params: {
   let tailHealthStreak = 0;
   let seenNonHealthProd = false;
 
-  let prodSinceHealthCommit = 0;
-  let totalSinceHealthCommit = 0;
-  let addSinceHealthCommit = 0;
-  let delSinceHealthCommit = 0;
-
   for (const commit of commits) {
     if (commit.date >= cutoff7d) commits7d += 1;
     if (commit.date >= cutoff30d) commits30d += 1;
@@ -606,35 +602,18 @@ export function buildRepoSummary(params: {
         seenNonHealthProd = true;
       }
     }
-
-    if (!lastHealthCommit && !commit.isHealth) {
-      totalSinceHealthCommit += 1;
-      addSinceHealthCommit += commit.additions;
-      delSinceHealthCommit += commit.deletions;
-      if (commit.hasProdCode) prodSinceHealthCommit += 1;
-    }
   }
 
-  // Fallback when no (health) commit exists yet, but CODE_HEALTH.md records a checkup date.
-  let prodCommitsSinceHealth = prodSinceHealthCommit;
-  let totalCommitsSinceHealth = totalSinceHealthCommit;
-  let additionsSinceHealth = addSinceHealthCommit;
-  let deletionsSinceHealth = delSinceHealthCommit;
-
   const ledgerDate = healthLedger.latest?.date ?? null;
-  if (!lastHealthCommit && ledgerDate) {
-    prodCommitsSinceHealth = 0;
-    totalCommitsSinceHealth = 0;
-    additionsSinceHealth = 0;
-    deletionsSinceHealth = 0;
-    for (const commit of commits) {
-      if (commit.date <= ledgerDate) break;
-      if (commit.isHealth) continue;
-      totalCommitsSinceHealth += 1;
-      additionsSinceHealth += commit.additions;
-      deletionsSinceHealth += commit.deletions;
-      if (commit.hasProdCode) prodCommitsSinceHealth += 1;
-    }
+  const commitsSinceHealth = selectCommitsSinceHealth(commits, ledgerDate);
+  let prodCommitsSinceHealth = 0;
+  const totalCommitsSinceHealth = commitsSinceHealth.length;
+  let additionsSinceHealth = 0;
+  let deletionsSinceHealth = 0;
+  for (const commit of commitsSinceHealth) {
+    additionsSinceHealth += commit.additions;
+    deletionsSinceHealth += commit.deletions;
+    if (commit.hasProdCode) prodCommitsSinceHealth += 1;
   }
 
   let lastHealthDate: string | null = null;

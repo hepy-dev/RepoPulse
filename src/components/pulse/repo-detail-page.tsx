@@ -208,6 +208,8 @@ export function RepoDetailPage({
           commits={commits}
           truncated={truncated}
           totalCommits={summary.totalCommits}
+          hasHealthAnchor={Boolean(summary.lastHealthCommit || healthLedger.latest?.date)}
+          ledgerDate={healthLedger.latest?.date ?? null}
           onNotify={onNotify}
         />
       )}
