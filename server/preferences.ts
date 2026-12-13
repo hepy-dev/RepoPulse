@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -69,19 +70,29 @@ export async function readPreferences(): Promise<UserPreferences> {
   }
 }
 
-export async function updatePreferences(patch: unknown): Promise<UserPreferences> {
-  const current = await readPreferences();
-  const nextRaw =
-    patch && typeof patch === "object"
-      ? { ...current, ...(patch as Record<string, unknown>) }
-      : current;
-  const next = sanitizePreferences(nextRaw);
+let writeQueue: Promise<void> = Promise.resolve();
 
-  const filePath = resolvePreferencesFilePath();
-  const dir = path.dirname(filePath);
-  await mkdir(dir, { recursive: true });
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tempPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
-  await rename(tempPath, filePath);
-  return next;
+export function updatePreferences(patch: unknown): Promise<UserPreferences> {
+  const task = writeQueue.then(async () => {
+    const current = await readPreferences();
+    const nextRaw =
+      patch && typeof patch === "object"
+        ? { ...current, ...(patch as Record<string, unknown>) }
+        : current;
+    const next = sanitizePreferences(nextRaw);
+
+    const filePath = resolvePreferencesFilePath();
+    const dir = path.dirname(filePath);
+    await mkdir(dir, { recursive: true });
+    const tempPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+    await writeFile(tempPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+    await rename(tempPath, filePath);
+    return next;
+  });
+
+  writeQueue = task.then(
+    () => undefined,
+    () => undefined,
+  );
+  return task;
 }

@@ -4,7 +4,12 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { clearRepoCache } from "../git-reader.ts";
+import {
+  clearRepoCache,
+  ICLOUD_FORBIDDEN,
+  isUnderForbiddenPath,
+  loadCachedRepoRecord,
+} from "../git-reader.ts";
 import { DEFAULT_PREFERENCES } from "../preferences.ts";
 import {
   discoverWorkspaceRepos,
@@ -143,5 +148,68 @@ describe("workspace-scanner (real temporary git repos)", () => {
     assert.equal(detail.detail.commits.length, 7);
     assert.equal(detail.detail.healthLedger.entries.length, 1);
     assert.equal(detail.detail.todoLedger.openCount, 2);
+  });
+
+  it("enforces iCloud forbidden path guard, skips symlink .git, and reads unborn & worktree repos", async () => {
+    // Pure path check for iCloud Drive isolation (never touches the real directory)
+    assert.equal(isUnderForbiddenPath(ICLOUD_FORBIDDEN), true);
+    assert.equal(isUnderForbiddenPath(path.join(ICLOUD_FORBIDDEN, "nested-repo")), true);
+    assert.equal(isUnderForbiddenPath(`${ICLOUD_FORBIDDEN}-backup`), false);
+    assert.equal(isUnderForbiddenPath(tmpRoot), false);
+
+    const edgeWs = await mkdtemp(path.join(os.tmpdir(), "repopulse-edge-"));
+    try {
+      // 1. Base repo + real git worktree (.git file pointer + commondir)
+      const baseRepo = path.join(edgeWs, "base-repo");
+      await mkdir(path.join(baseRepo, "src"), { recursive: true });
+      runGit(baseRepo, ["init", "-b", "main"]);
+      await writeFile(path.join(baseRepo, "src/index.ts"), "export const base = 1;\n");
+      commitAt(baseRepo, "2026-12-10T10:00:00+08:00", "feat(core): initial commit");
+
+      const worktreeRepo = path.join(edgeWs, "feature-wt");
+      runGit(baseRepo, ["worktree", "add", worktreeRepo, "-b", "feat-wt"]);
+
+      // 2. Unborn repo (0 commits, dirty working tree)
+      const unbornRepo = path.join(edgeWs, "unborn-repo");
+      await mkdir(unbornRepo, { recursive: true });
+      runGit(unbornRepo, ["init", "-b", "main"]);
+      await writeFile(path.join(unbornRepo, "draft.ts"), "export const wip = true;\n");
+
+      // 3. Repo with symlinked .git must be skipped on discovery and rejected on direct read
+      const symlinkGitRepo = path.join(edgeWs, "symlink-git-repo");
+      await mkdir(symlinkGitRepo, { recursive: true });
+      await symlink(path.join(baseRepo, ".git"), path.join(symlinkGitRepo, ".git"));
+
+      const discovered = await discoverWorkspaceRepos(edgeWs);
+      assert.deepEqual(
+        discovered.map((r) => r.name),
+        ["base-repo", "feature-wt", "unborn-repo"],
+      );
+
+      await assert.rejects(
+        () => loadCachedRepoRecord(symlinkGitRepo),
+        /符号链接/,
+      );
+
+      const { snapshot } = await scanWorkspaceOverview({
+        workspaceRoot: edgeWs,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      const wtSummary = snapshot.repos.find((r) => r.id === "feature-wt");
+      const unbornSummary = snapshot.repos.find((r) => r.id === "unborn-repo");
+      assert.ok(wtSummary && unbornSummary);
+
+      assert.equal(wtSummary.branch, "feat-wt");
+      assert.equal(wtSummary.totalCommits, 1);
+
+      assert.equal(unbornSummary.branch, "main");
+      assert.equal(unbornSummary.totalCommits, 0);
+      assert.equal(unbornSummary.dirty, true);
+      assert.equal(unbornSummary.dirtyCount, 1);
+      assert.equal(unbornSummary.healthState, "never");
+    } finally {
+      await rm(edgeWs, { recursive: true, force: true });
+    }
   });
 });

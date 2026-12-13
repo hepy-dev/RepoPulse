@@ -8,11 +8,6 @@ interface WebKitWindow extends Window {
   };
 }
 
-export function hasNativeBridge(): boolean {
-  if (typeof window === "undefined") return false;
-  return Boolean((window as WebKitWindow).webkit?.messageHandlers?.repopulse);
-}
-
 export function postNativeMessage(payload: Record<string, unknown>): boolean {
   if (typeof window === "undefined") return false;
   const handler = (window as WebKitWindow).webkit?.messageHandlers?.repopulse;

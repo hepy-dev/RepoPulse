@@ -45,6 +45,14 @@ export function App() {
   const showOverviewSkeleton = useDelayedLoading(overview.loading && !overview.snapshot);
 
   const preferences = overview.snapshot?.preferences ?? FALLBACK_PREFS;
+  const prefsRef = useRef<UserPreferences>(preferences);
+  const pendingMutationsRef = useRef(0);
+
+  useEffect(() => {
+    if (pendingMutationsRef.current === 0 && overview.snapshot?.preferences) {
+      prefsRef.current = overview.snapshot.preferences;
+    }
+  }, [overview.snapshot?.preferences]);
 
   const pushToast = useCallback(
     (message: string, options?: { undoLabel?: string; onUndo?: () => void }) => {
@@ -101,14 +109,35 @@ export function App() {
 
   const handleUpdatePreferences = useCallback(
     async (patch: Partial<UserPreferences>) => {
+      prefsRef.current = { ...prefsRef.current, ...patch };
+      pendingMutationsRef.current += 1;
       try {
-        await overview.mutatePreferences(patch);
+        const nextPrefs = await overview.mutatePreferences(patch);
+        if (pendingMutationsRef.current === 1) {
+          prefsRef.current = nextPrefs;
+        }
         if (selectedRepoId) detail.refresh();
       } catch {
+        overview.refresh();
         pushToast("保存设置失败，请重试");
+      } finally {
+        pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
       }
     },
     [overview, detail, selectedRepoId, pushToast],
+  );
+
+  const toggleRepoListItem = useCallback(
+    (field: "pinnedRepos" | "hiddenRepos", repoId: string, shouldInclude: boolean) => {
+      const current = prefsRef.current[field];
+      const hasItem = current.includes(repoId);
+      if (hasItem === shouldInclude) return;
+      const next = shouldInclude
+        ? [...current, repoId]
+        : current.filter((item) => item !== repoId);
+      void handleUpdatePreferences({ [field]: next });
+    },
+    [handleUpdatePreferences],
   );
 
   const handleDensityChange = useCallback(
@@ -120,37 +149,29 @@ export function App() {
 
   const handleTogglePin = useCallback(
     (repoId: string) => {
-      const current = preferences.pinnedRepos;
-      const isPinned = current.includes(repoId);
-      const next = isPinned
-        ? current.filter((item) => item !== repoId)
-        : [...current, repoId];
-      void handleUpdatePreferences({ pinnedRepos: next });
+      const isPinned = prefsRef.current.pinnedRepos.includes(repoId);
+      toggleRepoListItem("pinnedRepos", repoId, !isPinned);
       pushToast(isPinned ? `已取消置顶 ${repoId}` : `已置顶 ${repoId}`, {
         undoLabel: "撤销",
-        onUndo: () => void handleUpdatePreferences({ pinnedRepos: current }),
+        onUndo: () => toggleRepoListItem("pinnedRepos", repoId, isPinned),
       });
     },
-    [preferences.pinnedRepos, handleUpdatePreferences, pushToast],
+    [toggleRepoListItem, pushToast],
   );
 
   const handleToggleHide = useCallback(
     (repoId: string) => {
-      const current = preferences.hiddenRepos;
-      const isHidden = current.includes(repoId);
-      const next = isHidden
-        ? current.filter((item) => item !== repoId)
-        : [...current, repoId];
-      void handleUpdatePreferences({ hiddenRepos: next });
+      const isHidden = prefsRef.current.hiddenRepos.includes(repoId);
+      toggleRepoListItem("hiddenRepos", repoId, !isHidden);
       if (!isHidden && selectedRepoId === repoId) {
         goOverview();
       }
       pushToast(isHidden ? `已恢复显示 ${repoId}` : `已隐藏 ${repoId}`, {
         undoLabel: "撤销",
-        onUndo: () => void handleUpdatePreferences({ hiddenRepos: current }),
+        onUndo: () => toggleRepoListItem("hiddenRepos", repoId, isHidden),
       });
     },
-    [preferences.hiddenRepos, handleUpdatePreferences, pushToast, selectedRepoId, goOverview],
+    [toggleRepoListItem, pushToast, selectedRepoId, goOverview],
   );
 
   const handleRefresh = useCallback(() => {
@@ -177,6 +198,7 @@ export function App() {
       <main className="mx-auto max-w-5xl px-4 py-5 pb-12 sm:px-6">
         {selectedRepoId ? (
           <RepoDetailPage
+            key={selectedRepoId}
             detail={detail.detail}
             loading={detail.loading}
             error={detail.error}

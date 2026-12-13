@@ -32,6 +32,8 @@ export async function revealRepoInFinder(repoId: string, repoPath: string): Prom
   }
 }
 
+type OverviewFetchMode = "poll" | "sync" | "manual";
+
 export function useWorkspaceOverview() {
   const [snapshot, setSnapshot] = useState<WorkspaceOverviewSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -39,19 +41,25 @@ export function useWorkspaceOverview() {
   const [error, setError] = useState<string | null>(null);
   const etagRef = useRef<string | null>(null);
   const inFlightRef = useRef<AbortController | null>(null);
+  const mutationQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingMutationsRef = useRef(0);
 
-  const fetchOverview = useCallback(async (force = false) => {
-    if (inFlightRef.current && !force) return;
+  const fetchOverview = useCallback(async (mode: OverviewFetchMode = "poll") => {
+    if (inFlightRef.current && mode === "poll") return;
     inFlightRef.current?.abort();
     const controller = new AbortController();
     inFlightRef.current = controller;
-    const timeout = window.setTimeout(() => controller.abort(), 12_000);
-    if (force) setRefreshing(true);
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 12_000);
+    if (mode === "manual") setRefreshing(true);
 
     try {
-      const url = force ? "/api/overview?refresh=1" : "/api/overview";
+      const url = mode === "manual" ? "/api/overview?refresh=1" : "/api/overview";
       const headers: Record<string, string> = {};
-      if (!force && etagRef.current) {
+      if (mode === "poll" && etagRef.current) {
         headers["If-None-Match"] = etagRef.current;
       }
       const res = await fetch(url, {
@@ -59,6 +67,7 @@ export function useWorkspaceOverview() {
         headers,
         signal: controller.signal,
       });
+      if (inFlightRef.current !== controller) return;
       if (res.status === 304) {
         setError(null);
         return;
@@ -67,27 +76,34 @@ export function useWorkspaceOverview() {
         throw new Error(`无法读取工作区（HTTP ${res.status}）`);
       }
       const next = (await res.json()) as WorkspaceOverviewSnapshot;
+      if (inFlightRef.current !== controller) return;
       etagRef.current = res.headers.get("ETag");
       setSnapshot(next);
       setError(null);
     } catch (err) {
-      if ((err as Error)?.name === "AbortError") return;
+      if (inFlightRef.current !== controller) return;
+      if ((err as Error)?.name === "AbortError") {
+        if (timedOut) {
+          setError("读取工作区超时，请重试");
+        }
+        return;
+      }
       setError(err instanceof Error ? err.message : "暂时无法读取工作区仓库信息");
     } finally {
       window.clearTimeout(timeout);
       if (inFlightRef.current === controller) {
         inFlightRef.current = null;
+        setLoading(false);
+        setRefreshing(false);
       }
-      setLoading(false);
-      setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    void fetchOverview(false);
+    void fetchOverview("poll");
     const onFocus = () => {
       if (document.visibilityState !== "hidden") {
-        void fetchOverview(false);
+        void fetchOverview("poll");
       }
     };
     const timer = window.setInterval(onFocus, 6000);
@@ -97,17 +113,36 @@ export function useWorkspaceOverview() {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
-      inFlightRef.current?.abort();
+      const active = inFlightRef.current;
+      inFlightRef.current = null;
+      active?.abort();
     };
   }, [fetchOverview]);
 
   const mutatePreferences = useCallback(
-    async (patch: Partial<UserPreferences>) => {
-      const nextPrefs = await patchPreferences(patch);
-      etagRef.current = null;
-      setSnapshot((prev) => (prev ? { ...prev, preferences: nextPrefs } : prev));
-      await fetchOverview(false);
-      return nextPrefs;
+    (patch: Partial<UserPreferences>): Promise<UserPreferences> => {
+      pendingMutationsRef.current += 1;
+      setSnapshot((prev) =>
+        prev ? { ...prev, preferences: { ...prev.preferences, ...patch } } : prev,
+      );
+      const task = mutationQueueRef.current.then(async () => {
+        try {
+          const nextPrefs = await patchPreferences(patch);
+          etagRef.current = null;
+          if (pendingMutationsRef.current === 1) {
+            setSnapshot((prev) => (prev ? { ...prev, preferences: nextPrefs } : prev));
+            await fetchOverview("sync");
+          }
+          return nextPrefs;
+        } finally {
+          pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+        }
+      });
+      mutationQueueRef.current = task.then(
+        () => undefined,
+        () => undefined,
+      );
+      return task;
     },
     [fetchOverview],
   );
@@ -117,7 +152,7 @@ export function useWorkspaceOverview() {
     loading,
     refreshing,
     error,
-    refresh: () => void fetchOverview(true),
+    refresh: () => void fetchOverview("manual"),
     mutatePreferences,
   };
 }
@@ -137,7 +172,11 @@ export function useRepoDetail(repoId: string | null) {
       inFlightRef.current?.abort();
       const controller = new AbortController();
       inFlightRef.current = controller;
-      const timeout = window.setTimeout(() => controller.abort(), 12_000);
+      let timedOut = false;
+      const timeout = window.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 12_000);
       if (force) setRefreshing(true);
 
       try {
@@ -152,6 +191,7 @@ export function useRepoDetail(repoId: string | null) {
           headers,
           signal: controller.signal,
         });
+        if (inFlightRef.current !== controller) return;
         if (res.status === 304) {
           setError(null);
           return;
@@ -160,19 +200,26 @@ export function useRepoDetail(repoId: string | null) {
           throw new Error(res.status === 404 ? "未找到该项目仓库" : "暂时无法读取仓库记录");
         }
         const next = (await res.json()) as RepoDetailSnapshot;
+        if (inFlightRef.current !== controller) return;
         etagRef.current = res.headers.get("ETag");
         setDetail(next);
         setError(null);
       } catch (err) {
-        if ((err as Error)?.name === "AbortError") return;
+        if (inFlightRef.current !== controller) return;
+        if ((err as Error)?.name === "AbortError") {
+          if (timedOut) {
+            setError("读取仓库记录超时，请重试");
+          }
+          return;
+        }
         setError(err instanceof Error ? err.message : "暂时无法读取仓库记录");
       } finally {
         window.clearTimeout(timeout);
         if (inFlightRef.current === controller) {
           inFlightRef.current = null;
+          setLoading(false);
+          setRefreshing(false);
         }
-        setLoading(false);
-        setRefreshing(false);
       }
     },
     [repoId],
@@ -186,6 +233,7 @@ export function useRepoDetail(repoId: string | null) {
       setError(null);
       return;
     }
+    setDetail(null);
     setLoading(true);
     setError(null);
     void fetchDetail(false);
@@ -203,7 +251,9 @@ export function useRepoDetail(repoId: string | null) {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
-      inFlightRef.current?.abort();
+      const active = inFlightRef.current;
+      inFlightRef.current = null;
+      active?.abort();
     };
   }, [repoId, fetchDetail]);
 

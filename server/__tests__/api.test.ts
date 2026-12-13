@@ -109,4 +109,41 @@ describe("HTTP API router", () => {
     const notFound = await fetch(`${baseUrl}/api/repos/non-existent`);
     assert.equal(notFound.status, 404);
   });
+
+  it("serializes concurrent PATCH /api/preferences without lost updates or temp file collisions", async () => {
+    const patches = [
+      { cooldownThreshold: 6 },
+      { densityMode: "editorial" },
+      { pinnedRepos: ["sample-repo"] },
+      { hiddenRepos: [] },
+    ];
+    const responses = await Promise.all(
+      patches.map((patch) =>
+        fetch(`${baseUrl}/api/preferences`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: baseUrl,
+          },
+          body: JSON.stringify(patch),
+        }),
+      ),
+    );
+    for (const res of responses) {
+      assert.equal(res.status, 200);
+    }
+
+    const finalRes = await fetch(`${baseUrl}/api/preferences`);
+    assert.equal(finalRes.status, 200);
+    const finalPrefs = (await finalRes.json()) as {
+      cooldownThreshold: number;
+      densityMode: string;
+      pinnedRepos: string[];
+      hiddenRepos: string[];
+    };
+    assert.equal(finalPrefs.cooldownThreshold, 6);
+    assert.equal(finalPrefs.densityMode, "editorial");
+    assert.deepEqual(finalPrefs.pinnedRepos, ["sample-repo"]);
+    assert.deepEqual(finalPrefs.hiddenRepos, []);
+  });
 });
