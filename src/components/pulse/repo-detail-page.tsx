@@ -1,0 +1,224 @@
+import { useMemo, useState } from "react";
+import {
+  CircleAlert,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  GitBranch,
+  Pin,
+  PinOff,
+  RefreshCw,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { SkeletonCard, useDelayedLoading } from "@/components/ui/skeleton-card";
+import { revealRepoInFinder } from "@/lib/api";
+import { formatRelativeTime } from "@/lib/git-analytics";
+import type { RepoDetailSnapshot, RepoHealthState } from "@/lib/types";
+import { RepoHealthTab } from "./repo-health-tab";
+import { RepoHistoryTab } from "./repo-history-tab";
+import { RepoTodoTab } from "./repo-todo-tab";
+
+type DetailTab = "history" | "health" | "todo";
+
+function stateBadgeMeta(state: RepoHealthState) {
+  switch (state) {
+    case "due":
+      return { label: "建议体检", variant: "warning" as const };
+    case "streak":
+      return { label: "连续体检", variant: "success" as const };
+    case "cooldown":
+      return { label: "冷却中", variant: "secondary" as const };
+    case "quiet":
+      return { label: "低活跃", variant: "outline" as const };
+    default:
+      return { label: "未曾体检", variant: "outline" as const };
+  }
+}
+
+export function RepoDetailPage({
+  detail,
+  loading,
+  error,
+  cooldownThreshold,
+  onRetry,
+  onTogglePin,
+  onToggleHide,
+  onNotify,
+}: {
+  detail: RepoDetailSnapshot | null;
+  loading: boolean;
+  error: string | null;
+  cooldownThreshold: number;
+  onRetry: () => void;
+  onTogglePin: (repoId: string) => void;
+  onToggleHide: (repoId: string) => void;
+  onNotify: (message: string) => void;
+}) {
+  const [tab, setTab] = useState<DetailTab>("history");
+  const showSkeleton = useDelayedLoading(loading && !detail);
+
+  const healthCommits = useMemo(
+    () => (detail?.commits ?? []).filter((commit) => commit.isHealth),
+    [detail],
+  );
+
+  if (showSkeleton) {
+    return <SkeletonCard rows={6} statusLabel="正在读取项目迭代与体检台账" />;
+  }
+
+  if (error && !detail) {
+    return (
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5 text-sm"
+      >
+        <div className="flex items-center gap-2 text-foreground">
+          <CircleAlert aria-hidden="true" className="size-4 text-destructive" />
+          <span>{error}</span>
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+          <RefreshCw aria-hidden="true" />
+          <span>重试</span>
+        </Button>
+      </div>
+    );
+  }
+
+  if (!detail) return null;
+
+  const { summary, commits, healthLedger, todoLedger, truncated } = detail;
+  const stateBadge = stateBadgeMeta(summary.healthState);
+  const healthPrompt = `请对 ${summary.path} 执行一次只读代码体检`;
+
+  const tabOptions = [
+    { value: "history" as const, label: "迭代记录", count: commits.length },
+    { value: "health" as const, label: "体检台账", count: healthLedger.entries.length },
+    { value: "todo" as const, label: "项目待办", count: todoLedger.openCount },
+  ];
+
+  async function handleReveal() {
+    try {
+      await revealRepoInFinder(summary.id, summary.path);
+    } catch {
+      onNotify("无法在 Finder 中定位该目录");
+    }
+  }
+
+  return (
+    <div className="rp-fade-in grid gap-4">
+      <section className="grid gap-3 rounded-xl border border-border bg-card p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="grid min-w-0 gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-foreground">{summary.name}</h2>
+              <Badge variant={stateBadge.variant}>{stateBadge.label}</Badge>
+              <span className="inline-flex items-center gap-1 rounded-md bg-surface-sunken px-2 py-0.5 font-mono text-xs text-muted-foreground">
+                <GitBranch aria-hidden="true" className="size-3" />
+                <span>{summary.branch}</span>
+              </span>
+              {summary.dirty && (
+                <Badge variant="outline">未提交 {summary.dirtyCount}</Badge>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+              <span>
+                上次体检：
+                {summary.lastHealthDate
+                  ? `${summary.lastHealthDate}${summary.lastHealthLabel ? ` · ${summary.lastHealthLabel}` : ""}`
+                  : "暂无记录"}
+              </span>
+              <span
+                className={
+                  summary.healthState === "due" ? "font-medium text-warning" : undefined
+                }
+              >
+                体检后 {summary.prodCommitsSinceHealth} 次代码提交（共{" "}
+                {summary.totalCommitsSinceHealth} 次）
+              </span>
+              <span>最近提交于 {formatRelativeTime(summary.latestCommitAt)}</span>
+              {summary.todoOpenCount > 0 && <span>待办 {summary.todoOpenCount} 项</span>}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <CopyButton
+              value={healthPrompt}
+              label="复制体检口令"
+              copiedLabel="已复制口令"
+              size="sm"
+              onCopied={() => onNotify(`已复制 ${summary.name} 的体检口令`)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleReveal()}
+            >
+              <FolderOpen aria-hidden="true" />
+              <span>Finder</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={summary.pinned ? "取消置顶" : "置顶该项目"}
+              onClick={() => onTogglePin(summary.id)}
+            >
+              {summary.pinned ? (
+                <PinOff aria-hidden="true" className="size-3.5" />
+              ) : (
+                <Pin aria-hidden="true" className="size-3.5" />
+              )}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={summary.hidden ? "恢复在总览中显示" : "在总览中隐藏该项目"}
+              onClick={() => onToggleHide(summary.id)}
+            >
+              {summary.hidden ? (
+                <Eye aria-hidden="true" className="size-3.5" />
+              ) : (
+                <EyeOff aria-hidden="true" className="size-3.5" />
+              )}
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <div className="flex items-center justify-between gap-3">
+        <SegmentedControl
+          label="项目详情分区"
+          options={tabOptions}
+          value={tab}
+          onChange={setTab}
+        />
+      </div>
+
+      {tab === "history" && (
+        <RepoHistoryTab
+          commits={commits}
+          truncated={truncated}
+          totalCommits={summary.totalCommits}
+          onNotify={onNotify}
+        />
+      )}
+
+      {tab === "health" && (
+        <RepoHealthTab
+          summary={summary}
+          ledger={healthLedger}
+          healthCommits={healthCommits}
+          cooldownThreshold={cooldownThreshold}
+        />
+      )}
+
+      {tab === "todo" && <RepoTodoTab ledger={todoLedger} />}
+    </div>
+  );
+}

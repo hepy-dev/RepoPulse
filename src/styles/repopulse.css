@@ -1,0 +1,355 @@
+/* RepoPulse semantic visualization and typography styles (100% theme tokens, zero hardcoded colors). */
+
+.rp-fade-in {
+  animation: rp-enter var(--ui-dur-base) var(--ui-ease-out);
+}
+
+@keyframes rp-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-fade-in {
+    animation: none;
+  }
+}
+
+/* Sticky glass header */
+.rp-header {
+  background: var(--glass-bg);
+  border-bottom: 1px solid var(--glass-border);
+  backdrop-filter: blur(var(--ui-blur-md));
+  -webkit-backdrop-filter: blur(var(--ui-blur-md));
+}
+
+/* Quiet hover fill for interactive rows and cards (no lift, no shadow bounce) */
+.rp-surface-hover {
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-out),
+    border-color var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+.rp-surface-hover:hover {
+  background: color-mix(in oklch, var(--foreground) 3.5%, var(--card));
+}
+
+.rp-row-hover {
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+.rp-row-hover:hover {
+  background: color-mix(in oklch, var(--foreground) 4%, transparent);
+}
+
+/* Activity heatmap */
+.rp-heatmap-scroll {
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.rp-heatmap-frame {
+  display: grid;
+  grid-template-columns: 18px max-content;
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  row-gap: 4px;
+  width: max-content;
+}
+
+.rp-heatmap-months {
+  grid-column: 2;
+  grid-row: 1;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 13px;
+  column-gap: 3px;
+  height: 15px;
+  align-items: end;
+}
+
+.rp-heatmap-month {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.rp-heatmap-weekdays {
+  grid-column: 1;
+  grid-row: 2;
+  display: grid;
+  grid-template-rows: repeat(7, 13px);
+  row-gap: 3px;
+  align-items: center;
+}
+
+.rp-heatmap-weekday {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted-foreground);
+  text-align: right;
+}
+
+.rp-heatmap-grid {
+  grid-column: 2;
+  grid-row: 2;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 13px;
+  column-gap: 3px;
+}
+
+.rp-heatmap-week {
+  display: grid;
+  grid-template-rows: repeat(7, 13px);
+  row-gap: 3px;
+}
+
+.rp-heat-cell {
+  position: relative;
+  width: 13px;
+  height: 13px;
+  min-width: 13px;
+  min-height: 13px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 5%, transparent);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-out),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+.rp-heat-cell.is-level-0 {
+  background: var(--heat-0);
+}
+.rp-heat-cell.is-level-1 {
+  background: var(--heat-1);
+}
+.rp-heat-cell.is-level-2 {
+  background: var(--heat-2);
+}
+.rp-heat-cell.is-level-3 {
+  background: var(--heat-3);
+}
+.rp-heat-cell.is-level-4 {
+  background: var(--heat-4);
+}
+.rp-heat-cell.is-future {
+  background: transparent;
+  border-color: transparent;
+  pointer-events: none;
+}
+
+.rp-heat-cell:not(:disabled):hover {
+  transform: scale(1.14);
+}
+
+.rp-heat-cell.is-selected {
+  outline: 2px solid var(--foreground);
+  outline-offset: 1px;
+}
+
+.rp-heat-cell.has-health {
+  border: 1.5px solid var(--warning);
+}
+
+.rp-heat-cell.has-health::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 999px;
+  background: var(--card);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.rp-heat-cell.has-health.is-selected {
+  outline: 2px solid var(--warning);
+  outline-offset: 1px;
+}
+
+.rp-heat-swatch {
+  position: relative;
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 2.5px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 6%, transparent);
+}
+
+.rp-heat-swatch.has-health {
+  border: 1.5px solid var(--warning);
+}
+
+.rp-heat-swatch.has-health::after {
+  content: "";
+  position: absolute;
+  inset: 2.5px;
+  border-radius: 999px;
+  background: var(--card);
+  opacity: 0.9;
+}
+
+.rp-heat-swatch.is-level-0 { background: var(--heat-0); }
+.rp-heat-swatch.is-level-1 { background: var(--heat-1); }
+.rp-heat-swatch.is-level-2 { background: var(--heat-2); }
+.rp-heat-swatch.is-level-3 { background: var(--heat-3); }
+.rp-heat-swatch.is-level-4 { background: var(--heat-4); }
+
+/* Commit kind stacked bar and dots */
+.rp-kind-bar {
+  display: block;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-sunken);
+}
+
+.rp-kind-seg.is-feat,
+.rp-kind-dot.is-feat {
+  fill: var(--chart-1);
+  background: var(--chart-1);
+}
+.rp-kind-seg.is-fix,
+.rp-kind-dot.is-fix {
+  fill: var(--chart-3);
+  background: var(--chart-3);
+}
+.rp-kind-seg.is-refactor,
+.rp-kind-dot.is-refactor {
+  fill: var(--chart-2);
+  background: var(--chart-2);
+}
+.rp-kind-seg.is-perf,
+.rp-kind-dot.is-perf {
+  fill: var(--chart-4);
+  background: var(--chart-4);
+}
+.rp-kind-seg.is-chore,
+.rp-kind-dot.is-chore {
+  fill: var(--chart-5);
+  background: var(--chart-5);
+}
+
+.rp-kind-badge.is-feat {
+  color: var(--chart-1);
+  border-color: color-mix(in oklch, var(--chart-1) 28%, transparent);
+  background: color-mix(in oklch, var(--chart-1) 9%, transparent);
+}
+.rp-kind-badge.is-fix {
+  color: var(--chart-3);
+  border-color: color-mix(in oklch, var(--chart-3) 30%, transparent);
+  background: color-mix(in oklch, var(--chart-3) 10%, transparent);
+}
+.rp-kind-badge.is-refactor {
+  color: var(--chart-2);
+  border-color: color-mix(in oklch, var(--chart-2) 28%, transparent);
+  background: color-mix(in oklch, var(--chart-2) 9%, transparent);
+}
+.rp-kind-badge.is-perf {
+  color: var(--chart-4);
+  border-color: color-mix(in oklch, var(--chart-4) 28%, transparent);
+  background: color-mix(in oklch, var(--chart-4) 9%, transparent);
+}
+.rp-kind-badge.is-chore {
+  color: var(--muted-foreground);
+  border-color: var(--border);
+  background: var(--surface-sunken);
+}
+
+/* 5-pip diff scale bar */
+.rp-diff-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rp-diff-pip {
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
+}
+
+.rp-diff-pip.is-add {
+  background: var(--success);
+}
+.rp-diff-pip.is-del {
+  background: var(--destructive);
+}
+.rp-diff-pip.is-empty {
+  background: color-mix(in oklch, var(--foreground) 12%, transparent);
+}
+
+/* Health milestone highlight row */
+.rp-commit-details summary {
+  list-style: none;
+  cursor: pointer;
+}
+.rp-commit-details summary::-webkit-details-marker {
+  display: none;
+}
+.rp-commit-details[open] .rp-commit-chevron {
+  transform: rotate(90deg);
+}
+.rp-commit-chevron {
+  transition: transform var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+.rp-commit-details.is-health {
+  background: color-mix(in oklch, var(--success) 5%, var(--card));
+}
+
+.rp-commit-details.is-health > summary {
+  border-left: 3px solid var(--success);
+}
+
+/* Clean prose styling for raw markdown fallback */
+.rp-prose h1 {
+  font-size: var(--ui-text-lg);
+  font-weight: 600;
+  color: var(--foreground);
+  margin: 0 0 0.75rem;
+}
+.rp-prose h2 {
+  font-size: var(--ui-text-sm);
+  font-weight: 600;
+  color: var(--foreground);
+  margin: 1.25rem 0 0.5rem;
+}
+.rp-prose h3 {
+  font-size: var(--ui-text-sm);
+  font-weight: 500;
+  color: var(--foreground);
+  margin: 0.9rem 0 0.35rem;
+}
+.rp-prose p {
+  font-size: var(--ui-text-xs);
+  line-height: 1.65;
+  color: var(--foreground-secondary);
+  margin: 0.35rem 0;
+}
+.rp-prose ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+  margin: 0.35rem 0;
+}
+.rp-prose li {
+  font-size: var(--ui-text-xs);
+  line-height: 1.65;
+  color: var(--foreground-secondary);
+  margin: 0.25rem 0;
+}
+.rp-prose code {
+  font-family: var(--ui-font-mono);
+  font-size: 0.92em;
+  padding: 0.1rem 0.32rem;
+  border-radius: 4px;
+  background: var(--surface-sunken);
+  color: var(--foreground);
+}

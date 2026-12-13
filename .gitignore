@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+native/build/
+data/
+scratch/
+out/
+.DS_Store
+*.tsbuildinfo
+.env
+.env.local

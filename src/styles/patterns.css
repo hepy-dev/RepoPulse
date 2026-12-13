@@ -1,0 +1,142 @@
+/* Semantic micro-interaction styles for segmented controls, badges, and empty states */
+
+.ui-segmented {
+  --ui-seg-count: 2;
+  --ui-seg-index: 0;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--ui-seg-count), minmax(0, 1fr));
+  align-items: center;
+  padding: 3px;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.ui-segmented[data-count="2"] {
+  --ui-seg-count: 2;
+}
+.ui-segmented[data-count="3"] {
+  --ui-seg-count: 3;
+}
+.ui-segmented[data-count="4"] {
+  --ui-seg-count: 4;
+}
+.ui-segmented[data-count="5"] {
+  --ui-seg-count: 5;
+}
+
+.ui-segmented[data-active-index="0"] {
+  --ui-seg-index: 0;
+}
+.ui-segmented[data-active-index="1"] {
+  --ui-seg-index: 1;
+}
+.ui-segmented[data-active-index="2"] {
+  --ui-seg-index: 2;
+}
+.ui-segmented[data-active-index="3"] {
+  --ui-seg-index: 3;
+}
+.ui-segmented[data-active-index="4"] {
+  --ui-seg-index: 4;
+}
+
+.ui-segmented-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--ui-seg-count));
+  border-radius: calc(var(--radius) - 5px);
+  background: var(--card);
+  box-shadow: var(--ui-shadow-sm);
+  transform: translateX(calc(var(--ui-seg-index) * 100%));
+  transition: transform var(--ui-dur-base) var(--ui-ease-out);
+  pointer-events: none;
+}
+
+.ui-segmented-tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: calc(var(--radius) - 5px);
+  font-size: var(--ui-text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  transition: color var(--ui-dur-fast) var(--ui-ease-out);
+  cursor: pointer;
+}
+
+.ui-segmented-tab:hover {
+  color: var(--foreground);
+}
+
+.ui-segmented-tab[aria-selected="true"] {
+  color: var(--foreground);
+}
+
+.ui-segmented-tab:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .ui-segmented-tab {
+    min-height: 44px;
+  }
+}
+
+.ui-skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+  background: var(--muted);
+}
+
+.ui-skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklch, var(--foreground) 8%, transparent),
+    transparent
+  );
+  transform: translateX(-100%);
+  animation: ui-skeleton-sweep 1.6s var(--ui-ease-in-out) infinite;
+}
+
+@keyframes ui-skeleton-sweep {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-skeleton-shimmer::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+.ui-touch-target {
+  position: relative;
+}
+
+@media (pointer: coarse) {
+  .ui-touch-target::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
