@@ -14,9 +14,12 @@ import {
 } from "../git-reader.ts";
 import { DEFAULT_PREFERENCES } from "../preferences.ts";
 import {
+  discoverAllRepos,
   discoverWorkspaceRepos,
+  ExtraRepoValidationError,
   resolveAndReadRepoDetail,
   scanWorkspaceOverview,
+  validateExtraRepoCandidate,
 } from "../workspace-scanner.ts";
 
 function runGit(cwd: string, args: string[], env?: Record<string, string>) {
@@ -439,6 +442,171 @@ describe("workspace-scanner (real temporary git repos)", () => {
       assert.equal(afterNextCommit.snapshot.repos[0].healthState, "cooldown");
     } finally {
       await rm(localWs, { recursive: true, force: true });
+    }
+  });
+
+  it("scans manually added external repos individually without scanning siblings and degrades cleanly when missing", async () => {
+    const extParent = await mkdtemp(path.join(os.tmpdir(), "repopulse-ext-parent-"));
+    try {
+      // Target external repo + untouched sibling repo under the same parent directory
+      const targetRepo = path.join(extParent, "solo-external");
+      const siblingRepo = path.join(extParent, "ignored-sibling");
+      const plainDir = path.join(extParent, "not-a-repo");
+      const symlinkDir = path.join(extParent, "linked-external");
+      const clashRepo = path.join(extParent, "alpha-app");
+
+      await mkdir(path.join(targetRepo, "src"), { recursive: true });
+      runGit(targetRepo, ["init", "-b", "main"]);
+      await writeFile(path.join(targetRepo, "src/main.ts"), "export const solo = 1;\n");
+      commitAt(targetRepo, "2026-12-11T10:00:00+08:00", "feat(core): solo init");
+
+      await mkdir(path.join(siblingRepo, "src"), { recursive: true });
+      runGit(siblingRepo, ["init", "-b", "main"]);
+      await writeFile(path.join(siblingRepo, "src/index.ts"), "export const sib = 1;\n");
+      commitAt(siblingRepo, "2026-12-11T10:00:00+08:00", "feat: sibling init");
+
+      await mkdir(plainDir, { recursive: true });
+      await symlink(targetRepo, symlinkDir);
+
+      await mkdir(clashRepo, { recursive: true });
+      runGit(clashRepo, ["init", "-b", "main"]);
+
+      // Validation checks
+      await assert.rejects(
+        () =>
+          validateExtraRepoCandidate({
+            workspaceRoot: tmpRoot,
+            existingExtraRepos: [],
+            rawPath: "relative/path",
+          }),
+        (err: unknown) => err instanceof ExtraRepoValidationError && err.status === 400,
+      );
+      await assert.rejects(
+        () =>
+          validateExtraRepoCandidate({
+            workspaceRoot: tmpRoot,
+            existingExtraRepos: [],
+            rawPath: path.join(ICLOUD_FORBIDDEN, "secret-repo"),
+          }),
+        (err: unknown) => err instanceof ExtraRepoValidationError && err.status === 400,
+      );
+      await assert.rejects(
+        () =>
+          validateExtraRepoCandidate({
+            workspaceRoot: tmpRoot,
+            existingExtraRepos: [],
+            rawPath: plainDir,
+          }),
+        (err: unknown) => err instanceof ExtraRepoValidationError && err.status === 400,
+      );
+      await assert.rejects(
+        () =>
+          validateExtraRepoCandidate({
+            workspaceRoot: tmpRoot,
+            existingExtraRepos: [],
+            rawPath: symlinkDir,
+          }),
+        (err: unknown) => err instanceof ExtraRepoValidationError && err.status === 400,
+      );
+      await assert.rejects(
+        () =>
+          validateExtraRepoCandidate({
+            workspaceRoot: tmpRoot,
+            existingExtraRepos: [],
+            rawPath: path.join(tmpRoot, "alpha-app"),
+          }),
+        (err: unknown) => err instanceof ExtraRepoValidationError && err.status === 409,
+      );
+      await assert.rejects(
+        () =>
+          validateExtraRepoCandidate({
+            workspaceRoot: tmpRoot,
+            existingExtraRepos: [],
+            rawPath: clashRepo,
+          }),
+        (err: unknown) => err instanceof ExtraRepoValidationError && err.status === 409,
+      );
+
+      // Quoted absolute path should normalize cleanly
+      const validated = await validateExtraRepoCandidate({
+        workspaceRoot: tmpRoot,
+        existingExtraRepos: [],
+        rawPath: `"${targetRepo}"`,
+      });
+      assert.equal(validated.id, "solo-external");
+      assert.equal(validated.source, "manual");
+
+      // Duplicate extra repo rejected
+      await assert.rejects(
+        () =>
+          validateExtraRepoCandidate({
+            workspaceRoot: tmpRoot,
+            existingExtraRepos: [validated.path],
+            rawPath: targetRepo,
+          }),
+        (err: unknown) => err instanceof ExtraRepoValidationError && err.status === 409,
+      );
+
+      // Only the specified external repo is included; sibling is NOT scanned
+      const allDiscovered = await discoverAllRepos(tmpRoot, [validated.path, clashRepo]);
+      assert.deepEqual(
+        allDiscovered.map((r) => `${r.source}:${r.id}`),
+        ["workspace:alpha-app", "workspace:beta-tool", "manual:solo-external"],
+      );
+
+      const prefsWithExtra = {
+        ...DEFAULT_PREFERENCES,
+        extraRepos: [validated.path],
+      };
+      const { snapshot } = await scanWorkspaceOverview({
+        workspaceRoot: tmpRoot,
+        preferences: prefsWithExtra,
+        todayKey: "2026-12-13",
+      });
+      assert.equal(snapshot.stats.totalRepos, 3);
+      const extItem = snapshot.repos.find((r) => r.id === "solo-external");
+      assert.ok(extItem);
+      assert.equal(extItem.source, "manual");
+      assert.equal(extItem.totalCommits, 1);
+      assert.equal(extItem.readError, null);
+      assert.equal(
+        snapshot.repos.find((r) => r.id === "ignored-sibling"),
+        undefined,
+      );
+
+      const extDetail = await resolveAndReadRepoDetail({
+        workspaceRoot: tmpRoot,
+        repoId: "solo-external",
+        preferences: prefsWithExtra,
+        todayKey: "2026-12-13",
+      });
+      assert.ok(extDetail);
+      assert.equal(extDetail.detail.summary.source, "manual");
+      assert.equal(extDetail.detail.commits.length, 1);
+
+      // Delete the external directory to verify graceful degradation on overview & detail
+      await rm(targetRepo, { recursive: true, force: true });
+      const afterDelete = await scanWorkspaceOverview({
+        workspaceRoot: tmpRoot,
+        preferences: prefsWithExtra,
+        todayKey: "2026-12-13",
+      });
+      const missingItem = afterDelete.snapshot.repos.find((r) => r.id === "solo-external");
+      assert.ok(missingItem);
+      assert.equal(missingItem.source, "manual");
+      assert.ok(missingItem.readError);
+
+      const missingDetail = await resolveAndReadRepoDetail({
+        workspaceRoot: tmpRoot,
+        repoId: "solo-external",
+        preferences: prefsWithExtra,
+        todayKey: "2026-12-13",
+      });
+      assert.ok(missingDetail);
+      assert.ok(missingDetail.detail.summary.readError);
+      assert.equal(missingDetail.detail.commits.length, 0);
+    } finally {
+      await rm(extParent, { recursive: true, force: true });
     }
   });
 });

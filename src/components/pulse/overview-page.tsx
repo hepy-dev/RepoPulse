@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { EyeOff, Pin, PinOff, Search, X } from "lucide-react";
+import { EyeOff, Pin, PinOff, Search, Trash2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -70,10 +70,12 @@ function RepoQuickActions({
   repo,
   onTogglePin,
   onHide,
+  onRemove,
 }: {
   repo: RepoSummaryItem;
   onTogglePin: (id: string) => void;
   onHide: (id: string) => void;
+  onRemove: (id: string) => void;
 }) {
   return (
     <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity duration-[var(--ui-dur-fast)] sm:opacity-0 sm:group-hover/repo:opacity-100 sm:group-focus-within/repo:opacity-100">
@@ -90,15 +92,27 @@ function RepoQuickActions({
           <Pin aria-hidden="true" className="size-3 text-muted-foreground" />
         )}
       </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        aria-label={`在总览中隐藏 ${repo.name}`}
-        onClick={() => onHide(repo.id)}
-      >
-        <EyeOff aria-hidden="true" className="size-3 text-muted-foreground" />
-      </Button>
+      {repo.source === "manual" ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={`移除外部项目 ${repo.name}`}
+          onClick={() => onRemove(repo.id)}
+        >
+          <Trash2 aria-hidden="true" className="size-3 text-muted-foreground" />
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={`在总览中隐藏 ${repo.name}`}
+          onClick={() => onHide(repo.id)}
+        >
+          <EyeOff aria-hidden="true" className="size-3 text-muted-foreground" />
+        </Button>
+      )}
     </div>
   );
 }
@@ -109,12 +123,14 @@ function DueFocusCard({
   onSelect,
   onTogglePin,
   onHide,
+  onRemove,
 }: {
   repo: RepoSummaryItem;
   referenceDate: string;
   onSelect: (id: string) => void;
   onTogglePin: (id: string) => void;
   onHide: (id: string) => void;
+  onRemove: (id: string) => void;
 }) {
   const healthDateShort = formatShortDate(repo.lastHealthDate, referenceDate);
 
@@ -132,6 +148,14 @@ function DueFocusCard({
           >
             <span className="truncate">{repo.name}</span>
           </Button>
+          {repo.source === "manual" && (
+            <span
+              title={repo.path}
+              className="shrink-0 whitespace-nowrap rounded bg-surface-sunken px-1 py-0.5 text-xs text-muted-foreground"
+            >
+              外部
+            </span>
+          )}
           {repo.pinned && (
             <Pin aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
           )}
@@ -145,7 +169,12 @@ function DueFocusCard({
           <span className="text-xs font-medium whitespace-nowrap text-warning tabular-nums">
             +{repo.prodCommitsSinceHealth} 代码提交
           </span>
-          <RepoQuickActions repo={repo} onTogglePin={onTogglePin} onHide={onHide} />
+          <RepoQuickActions
+            repo={repo}
+            onTogglePin={onTogglePin}
+            onHide={onHide}
+            onRemove={onRemove}
+          />
         </div>
       </div>
 
@@ -178,12 +207,14 @@ function EditorialCard({
   onSelect,
   onTogglePin,
   onHide,
+  onRemove,
 }: {
   repo: RepoSummaryItem;
   referenceDate: string;
   onSelect: (id: string) => void;
   onTogglePin: (id: string) => void;
   onHide: (id: string) => void;
+  onRemove: (id: string) => void;
 }) {
   const meta = stateMeta(repo.healthState);
   const healthDateShort = formatShortDate(repo.lastHealthDate, referenceDate);
@@ -201,6 +232,11 @@ function EditorialCard({
           >
             <span className="truncate">{repo.name}</span>
           </Button>
+          {repo.source === "manual" && (
+            <Badge variant="outline" title={repo.path}>
+              外部
+            </Badge>
+          )}
           {repo.pinned && (
             <Pin aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
           )}
@@ -224,7 +260,12 @@ function EditorialCard({
           <span className="text-muted-foreground">
             {formatRelativeTime(repo.latestCommitAt)}
           </span>
-          <RepoQuickActions repo={repo} onTogglePin={onTogglePin} onHide={onHide} />
+          <RepoQuickActions
+            repo={repo}
+            onTogglePin={onTogglePin}
+            onHide={onHide}
+            onRemove={onRemove}
+          />
         </div>
       </div>
 
@@ -245,7 +286,9 @@ function EditorialCard({
         <Sparkline bars={repo.sparkline8w} highlight={meta.isWarn} className="hidden sm:block" />
       </div>
 
-      {(repo.lastHealthSummary || repo.latestCommitSubject) && (
+      {repo.readError ? (
+        <p className="truncate text-xs text-destructive">{repo.readError}</p>
+      ) : (repo.lastHealthSummary || repo.latestCommitSubject) && (
         <p className="truncate text-xs text-muted-foreground">
           {repo.lastHealthSummary ?? `最近提交：${repo.latestCommitSubject}`}
         </p>
@@ -267,12 +310,14 @@ function CompactRepoRow({
   onSelect,
   onTogglePin,
   onHide,
+  onRemove,
 }: {
   repo: RepoSummaryItem;
   referenceDate: string;
   onSelect: (id: string) => void;
   onTogglePin: (id: string) => void;
   onHide: (id: string) => void;
+  onRemove: (id: string) => void;
 }) {
   const meta = stateMeta(repo.healthState);
   const healthDateShort = formatShortDate(repo.lastHealthDate, referenceDate);
@@ -291,6 +336,14 @@ function CompactRepoRow({
         >
           <span className="truncate">{repo.name}</span>
         </Button>
+        {repo.source === "manual" && (
+          <span
+            title={repo.path}
+            className="shrink-0 whitespace-nowrap rounded bg-surface-sunken px-1 py-0.5 text-xs text-muted-foreground"
+          >
+            外部
+          </span>
+        )}
         {repo.pinned && (
           <Pin aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
         )}
@@ -311,11 +364,17 @@ function CompactRepoRow({
         <RemoteSyncBadge remote={repo.remote} mode="inline" />
       </div>
 
-      <span className="truncate text-muted-foreground tabular-nums">
-        {repo.lastHealthDate
-          ? `${healthDateShort}${compactLabel ? ` · ${compactLabel}` : ""}`
-          : "未曾体检"}
-      </span>
+      {repo.readError ? (
+        <span title={repo.readError} className="truncate text-destructive">
+          {repo.readError}
+        </span>
+      ) : (
+        <span className="truncate text-muted-foreground tabular-nums">
+          {repo.lastHealthDate
+            ? `${healthDateShort}${compactLabel ? ` · ${compactLabel}` : ""}`
+            : "未曾体检"}
+        </span>
+      )}
 
       <span
         className={cn(
@@ -339,7 +398,12 @@ function CompactRepoRow({
       </span>
 
       <div className="hidden justify-end sm:flex">
-        <RepoQuickActions repo={repo} onTogglePin={onTogglePin} onHide={onHide} />
+        <RepoQuickActions
+          repo={repo}
+          onTogglePin={onTogglePin}
+          onHide={onHide}
+          onRemove={onRemove}
+        />
       </div>
     </div>
   );
@@ -351,12 +415,14 @@ export function OverviewPage({
   onDensityChange,
   onTogglePin,
   onHideRepo,
+  onRemoveRepo,
 }: {
   snapshot: WorkspaceOverviewSnapshot;
   onSelectRepo: (repoId: string) => void;
   onDensityChange: (mode: DensityMode) => void;
   onTogglePin: (repoId: string) => void;
   onHideRepo: (repoId: string) => void;
+  onRemoveRepo: (repoId: string) => void;
 }) {
   const [filter, setFilter] = useState<FilterMode>("all");
   const [sort, setSort] = useState<SortMode>("attention");
@@ -629,7 +695,7 @@ export function OverviewPage({
             description={
               hasSearchOrFilter
                 ? "清空关键词或切换筛选状态后可重新查看全部项目。"
-                : "在工作区一级目录初始化 Git 仓库，或从右上角设置中恢复隐藏仓库。"
+                : "在工作区一级目录初始化 Git 仓库，或从右上角设置添加外部项目、恢复隐藏仓库。"
             }
             action={
               hasSearchOrFilter ? (
@@ -674,6 +740,7 @@ export function OverviewPage({
                     onSelect={onSelectRepo}
                     onTogglePin={onTogglePin}
                     onHide={onHideRepo}
+                    onRemove={onRemoveRepo}
                   />
                 ))}
               </div>
@@ -713,6 +780,7 @@ export function OverviewPage({
                       onSelect={onSelectRepo}
                       onTogglePin={onTogglePin}
                       onHide={onHideRepo}
+                      onRemove={onRemoveRepo}
                     />
                   ))}
                 </div>
@@ -745,6 +813,7 @@ export function OverviewPage({
                 onSelect={onSelectRepo}
                 onTogglePin={onTogglePin}
                 onHide={onHideRepo}
+                onRemove={onRemoveRepo}
               />
             ))}
           </div>
@@ -759,6 +828,7 @@ export function OverviewPage({
               onSelect={onSelectRepo}
               onTogglePin={onTogglePin}
               onHide={onHideRepo}
+              onRemove={onRemoveRepo}
             />
           ))}
         </div>

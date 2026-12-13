@@ -146,4 +146,130 @@ describe("HTTP API router", () => {
     assert.deepEqual(finalPrefs.pinnedRepos, ["sample-repo"]);
     assert.deepEqual(finalPrefs.hiddenRepos, []);
   });
+
+  it("supports adding, inspecting, protecting, and removing external repos via /api/extra-repos", async () => {
+    const extParent = await mkdtemp(path.join(os.tmpdir(), "repopulse-api-ext-"));
+    try {
+      const extRepo = path.join(extParent, "external-proj");
+      const extSibling = path.join(extParent, "external-sibling");
+      const plainDir = path.join(extParent, "plain-dir");
+
+      await mkdir(path.join(extRepo, "src"), { recursive: true });
+      execFileSync("git", ["init", "-b", "main"], { cwd: extRepo, stdio: "pipe" });
+      await writeFile(path.join(extRepo, "src/index.ts"), "export const ext = 1;\n");
+      execFileSync("git", ["add", "-A"], { cwd: extRepo, stdio: "pipe" });
+      execFileSync("git", ["commit", "-m", "feat: init external"], {
+        cwd: extRepo,
+        stdio: "pipe",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Tester",
+          GIT_AUTHOR_EMAIL: "t@local.test",
+          GIT_COMMITTER_NAME: "Tester",
+          GIT_COMMITTER_EMAIL: "t@local.test",
+        },
+      });
+
+      await mkdir(extSibling, { recursive: true });
+      execFileSync("git", ["init", "-b", "main"], { cwd: extSibling, stdio: "pipe" });
+      await mkdir(plainDir, { recursive: true });
+
+      // Cross-origin POST is rejected
+      const crossOrigin = await fetch(`${baseUrl}/api/extra-repos`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://evil.example.com",
+        },
+        body: JSON.stringify({ path: extRepo }),
+      });
+      assert.equal(crossOrigin.status, 403);
+
+      // Non-git folder returns 400
+      const invalidRes = await fetch(`${baseUrl}/api/extra-repos`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: baseUrl },
+        body: JSON.stringify({ path: plainDir }),
+      });
+      assert.equal(invalidRes.status, 400);
+
+      // Valid external git repo succeeds
+      const addRes = await fetch(`${baseUrl}/api/extra-repos`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: baseUrl },
+        body: JSON.stringify({ path: extRepo }),
+      });
+      assert.equal(addRes.status, 201);
+      const addBody = (await addRes.json()) as {
+        repo: { id: string; source: string };
+        preferences: { extraRepos: string[] };
+      };
+      assert.equal(addBody.repo.id, "external-proj");
+      assert.equal(addBody.repo.source, "manual");
+      assert.equal(addBody.preferences.extraRepos.length, 1);
+
+      // Duplicate add returns 409
+      const dupRes = await fetch(`${baseUrl}/api/extra-repos`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: baseUrl },
+        body: JSON.stringify({ path: extRepo }),
+      });
+      assert.equal(dupRes.status, 409);
+
+      // Overview includes external-proj only (not external-sibling)
+      const overviewRes = await fetch(`${baseUrl}/api/overview`);
+      assert.equal(overviewRes.status, 200);
+      const overview = (await overviewRes.json()) as {
+        repos: Array<{ id: string; source: string }>;
+      };
+      assert.deepEqual(
+        overview.repos.map((r) => `${r.source}:${r.id}`).sort(),
+        ["manual:external-proj", "workspace:sample-repo"],
+      );
+
+      // Detail endpoint serves external repo
+      const detailRes = await fetch(`${baseUrl}/api/repos/external-proj`);
+      assert.equal(detailRes.status, 200);
+      const detail = (await detailRes.json()) as { summary: { id: string; source: string } };
+      assert.equal(detail.summary.id, "external-proj");
+      assert.equal(detail.summary.source, "manual");
+
+      // PATCH /api/preferences cannot clobber extraRepos directly
+      const patchRes = await fetch(`${baseUrl}/api/preferences`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Origin: baseUrl },
+        body: JSON.stringify({ pinnedRepos: ["external-proj"], extraRepos: [] }),
+      });
+      assert.equal(patchRes.status, 200);
+      const patchedPrefs = (await patchRes.json()) as {
+        pinnedRepos: string[];
+        extraRepos: string[];
+      };
+      assert.deepEqual(patchedPrefs.pinnedRepos, ["external-proj"]);
+      assert.equal(patchedPrefs.extraRepos.length, 1);
+
+      // DELETE removes extra repo and cleans up pinnedRepos
+      const delRes = await fetch(`${baseUrl}/api/extra-repos/external-proj`, {
+        method: "DELETE",
+        headers: { Origin: baseUrl },
+      });
+      assert.equal(delRes.status, 200);
+      const delBody = (await delRes.json()) as {
+        ok: boolean;
+        preferences: { pinnedRepos: string[]; extraRepos: string[] };
+      };
+      assert.equal(delBody.ok, true);
+      assert.deepEqual(delBody.preferences.extraRepos, []);
+      assert.deepEqual(delBody.preferences.pinnedRepos, []);
+
+      // Second delete returns 404
+      const delAgain = await fetch(`${baseUrl}/api/extra-repos/external-proj`, {
+        method: "DELETE",
+        headers: { Origin: baseUrl },
+      });
+      assert.equal(delAgain.status, 404);
+    } finally {
+      await rm(extParent, { recursive: true, force: true });
+    }
+  });
 });

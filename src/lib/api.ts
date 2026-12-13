@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { postNativeMessage } from "./clipboard";
 import type {
   RepoDetailSnapshot,
   UserPreferences,
   WorkspaceOverviewSnapshot,
 } from "./types";
+
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as { error?: unknown };
+    if (typeof data?.error === "string" && data.error.trim()) {
+      return data.error;
+    }
+  } catch {
+    // Ignore invalid error payloads
+  }
+  return fallback;
+}
 
 export async function patchPreferences(
   patch: Partial<UserPreferences>,
@@ -15,20 +26,56 @@ export async function patchPreferences(
     body: JSON.stringify(patch),
   });
   if (!res.ok) {
-    throw new Error("保存偏好设置失败");
+    throw new Error(await readErrorMessage(res, "保存偏好设置失败"));
   }
   return (await res.json()) as UserPreferences;
 }
 
-export async function revealRepoInFinder(repoId: string, repoPath: string): Promise<void> {
-  if (postNativeMessage({ action: "reveal", path: repoPath })) {
-    return;
+export interface AddExtraRepoResponse {
+  repo: {
+    id: string;
+    name: string;
+    path: string;
+    source: "manual";
+  };
+  preferences: UserPreferences;
+}
+
+export interface RemoveExtraRepoResponse {
+  ok: boolean;
+  id: string;
+  removedPath: string | null;
+  preferences: UserPreferences;
+}
+
+export async function postExtraRepo(repoPath: string): Promise<AddExtraRepoResponse> {
+  const res = await fetch("/api/extra-repos", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: repoPath }),
+  });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "添加外部项目失败"));
   }
+  return (await res.json()) as AddExtraRepoResponse;
+}
+
+export async function deleteExtraRepo(repoId: string): Promise<RemoveExtraRepoResponse> {
+  const res = await fetch(`/api/extra-repos/${encodeURIComponent(repoId)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "移除外部项目失败"));
+  }
+  return (await res.json()) as RemoveExtraRepoResponse;
+}
+
+export async function revealRepoInFinder(repoId: string): Promise<void> {
   const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/reveal`, {
     method: "POST",
   });
   if (!res.ok) {
-    throw new Error("无法在 Finder 中打开该目录");
+    throw new Error(await readErrorMessage(res, "无法在 Finder 中打开该目录"));
   }
 }
 
@@ -147,6 +194,56 @@ export function useWorkspaceOverview() {
     [fetchOverview],
   );
 
+  const addExtraRepo = useCallback(
+    (repoPath: string): Promise<AddExtraRepoResponse> => {
+      pendingMutationsRef.current += 1;
+      const task = mutationQueueRef.current.then(async () => {
+        try {
+          const result = await postExtraRepo(repoPath);
+          etagRef.current = null;
+          setSnapshot((prev) => (prev ? { ...prev, preferences: result.preferences } : prev));
+          if (pendingMutationsRef.current === 1) {
+            await fetchOverview("sync");
+          }
+          return result;
+        } finally {
+          pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+        }
+      });
+      mutationQueueRef.current = task.then(
+        () => undefined,
+        () => undefined,
+      );
+      return task;
+    },
+    [fetchOverview],
+  );
+
+  const removeExtraRepo = useCallback(
+    (repoId: string): Promise<RemoveExtraRepoResponse> => {
+      pendingMutationsRef.current += 1;
+      const task = mutationQueueRef.current.then(async () => {
+        try {
+          const result = await deleteExtraRepo(repoId);
+          etagRef.current = null;
+          setSnapshot((prev) => (prev ? { ...prev, preferences: result.preferences } : prev));
+          if (pendingMutationsRef.current === 1) {
+            await fetchOverview("sync");
+          }
+          return result;
+        } finally {
+          pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+        }
+      });
+      mutationQueueRef.current = task.then(
+        () => undefined,
+        () => undefined,
+      );
+      return task;
+    },
+    [fetchOverview],
+  );
+
   return {
     snapshot,
     loading,
@@ -154,6 +251,8 @@ export function useWorkspaceOverview() {
     error,
     refresh: () => void fetchOverview("manual"),
     mutatePreferences,
+    addExtraRepo,
+    removeExtraRepo,
   };
 }
 

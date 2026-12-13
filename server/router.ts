@@ -5,11 +5,18 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { promisify } from "node:util";
 import { isUnderForbiddenPath } from "./git-reader.ts";
-import { readPreferences, updatePreferences } from "./preferences.ts";
 import {
-  discoverWorkspaceRepos,
+  addExtraRepoPreference,
+  readPreferences,
+  removeExtraRepoPreference,
+  updatePreferences,
+} from "./preferences.ts";
+import {
+  discoverAllRepos,
+  ExtraRepoValidationError,
   resolveAndReadRepoDetail,
   scanWorkspaceOverview,
+  validateExtraRepoCandidate,
 } from "./workspace-scanner.ts";
 
 const execFileAsync = promisify(execFile);
@@ -164,8 +171,52 @@ export function createRequestHandler(config: RouterConfig) {
           return;
         }
         const body = await readJsonBody(req);
-        const next = await updatePreferences(body);
+        const safePatch =
+          body && typeof body === "object"
+            ? (({ extraRepos: _ignored, ...rest }) => rest)(body as Record<string, unknown>)
+            : body;
+        const next = await updatePreferences(safePatch);
         sendJson(res, 200, next);
+        return;
+      }
+
+      if (pathname === "/api/extra-repos" && method === "POST") {
+        if (!isSameLocalOrigin(req)) {
+          sendJson(res, 403, { error: "仅允许本地同源添加外部项目。" });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const rawPath =
+          body && typeof body === "object" ? (body as { path?: unknown }).path : undefined;
+        const current = await readPreferences();
+        const validated = await validateExtraRepoCandidate({
+          workspaceRoot: config.workspaceRoot,
+          existingExtraRepos: current.extraRepos,
+          rawPath,
+        });
+        const next = await addExtraRepoPreference(validated.path);
+        sendJson(res, 201, { repo: validated, preferences: next });
+        return;
+      }
+
+      const extraRepoMatch = /^\/api\/extra-repos\/([^/]+)$/.exec(pathname);
+      if (extraRepoMatch && method === "DELETE") {
+        if (!isSameLocalOrigin(req)) {
+          sendJson(res, 403, { error: "仅允许本地同源移除外部项目。" });
+          return;
+        }
+        const repoId = decodeURIComponent(extraRepoMatch[1]);
+        const result = await removeExtraRepoPreference(repoId);
+        if (!result.removed) {
+          sendJson(res, 404, { error: "未找到对应的外部项目。" });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          id: repoId,
+          removedPath: result.removedPath,
+          preferences: result.preferences,
+        });
         return;
       }
 
@@ -176,9 +227,10 @@ export function createRequestHandler(config: RouterConfig) {
           return;
         }
         const repoId = decodeURIComponent(revealMatch[1]);
-        const discovered = await discoverWorkspaceRepos(config.workspaceRoot);
+        const preferences = await readPreferences();
+        const discovered = await discoverAllRepos(config.workspaceRoot, preferences.extraRepos);
         const found = discovered.find((item) => item.id === repoId);
-        if (!found || isUnderForbiddenPath(found.path)) {
+        if (!found || found.discoveryError || isUnderForbiddenPath(found.path)) {
           sendJson(res, 404, { error: "未找到对应项目目录。" });
           return;
         }
@@ -223,6 +275,10 @@ export function createRequestHandler(config: RouterConfig) {
 
       sendJson(res, 404, { error: "页面不存在。" });
     } catch (error) {
+      if (error instanceof ExtraRepoValidationError) {
+        sendJson(res, error.status, { error: error.message });
+        return;
+      }
       const message = error instanceof Error ? error.message : "服务端读取失败";
       sendJson(res, 500, { error: message });
     }

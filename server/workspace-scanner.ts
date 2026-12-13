@@ -11,12 +11,15 @@ import {
 import type {
   HeatmapMonthLabel,
   RepoCommit,
+  RepoDetailSnapshot,
+  RepoSource,
   RepoSummaryItem,
   UserPreferences,
   WorkspaceHeatmap,
   WorkspaceHeatmapCell,
   WorkspaceOverviewSnapshot,
 } from "../src/lib/types.ts";
+import { emptyHealthLedger, emptyTodoLedger } from "./doc-parsers.ts";
 import {
   buildRepoSummary,
   DEFAULT_HISTORY_LIMIT,
@@ -24,12 +27,26 @@ import {
   isUnderForbiddenPath,
   loadCachedRepoRecord,
   readRepoDetail,
+  resolveGitDirs,
 } from "./git-reader.ts";
+import { normalizeRepoPathInput } from "./preferences.ts";
 
 export interface DiscoveredRepo {
   id: string;
   name: string;
   path: string;
+  source: RepoSource;
+  discoveryError?: string;
+}
+
+export class ExtraRepoValidationError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "ExtraRepoValidationError";
+    this.status = status;
+  }
 }
 
 const SCAN_CONCURRENCY = 6;
@@ -68,11 +85,257 @@ export async function discoverWorkspaceRepos(workspaceRoot: string): Promise<Dis
       id: entry.name,
       name: entry.name,
       path: realPath,
+      source: "workspace",
     });
   }
 
   discovered.sort((a, b) => a.name.localeCompare(b.name, "en"));
   return discovered;
+}
+
+export async function validateExtraRepoCandidate(params: {
+  workspaceRoot: string;
+  existingExtraRepos: readonly string[];
+  rawPath: unknown;
+}): Promise<DiscoveredRepo> {
+  if (typeof params.rawPath !== "string" || !params.rawPath.trim()) {
+    throw new ExtraRepoValidationError("请输入项目目录路径。", 400);
+  }
+
+  const normalized = normalizeRepoPathInput(params.rawPath);
+  if (!normalized) {
+    throw new ExtraRepoValidationError("请输入有效的绝对路径（以 / 或 ~ 开头）。", 400);
+  }
+  if (isUnderForbiddenPath(normalized)) {
+    throw new ExtraRepoValidationError("禁止添加受限目录（iCloud 云盘）下的项目。", 400);
+  }
+
+  let st;
+  try {
+    st = await lstat(normalized);
+  } catch {
+    throw new ExtraRepoValidationError("目录不存在或无法访问。", 400);
+  }
+  if (st.isSymbolicLink()) {
+    throw new ExtraRepoValidationError("不支持添加符号链接目录，请直接指定实际项目路径。", 400);
+  }
+  if (!st.isDirectory()) {
+    throw new ExtraRepoValidationError("指定路径不是文件夹。", 400);
+  }
+
+  let realPath: string;
+  try {
+    realPath = await realpath(normalized);
+  } catch {
+    throw new ExtraRepoValidationError("无法解析该项目目录的真实路径。", 400);
+  }
+  if (isUnderForbiddenPath(realPath)) {
+    throw new ExtraRepoValidationError("禁止添加受限目录（iCloud 云盘）下的项目。", 400);
+  }
+
+  const name = path.basename(realPath);
+  if (!name || name === "." || name === "..") {
+    throw new ExtraRepoValidationError("无法识别该项目目录名称。", 400);
+  }
+
+  try {
+    await resolveGitDirs(realPath);
+  } catch (error) {
+    const rawMsg = error instanceof Error ? error.message : "";
+    if (rawMsg.includes("符号链接") || rawMsg.includes("受限")) {
+      throw new ExtraRepoValidationError(rawMsg, 400);
+    }
+    throw new ExtraRepoValidationError(
+      "该目录不是有效的 Git 仓库（请选择包含 .git 的项目根目录）。",
+      400,
+    );
+  }
+
+  const workspaceRepos = await discoverWorkspaceRepos(params.workspaceRoot);
+  if (workspaceRepos.some((repo) => repo.path === realPath)) {
+    throw new ExtraRepoValidationError("该项目已在当前工作区扫描范围内，无需重复添加。", 409);
+  }
+  if (workspaceRepos.some((repo) => repo.id === name)) {
+    throw new ExtraRepoValidationError(
+      `工作区中已存在同名项目「${name}」，暂不支持添加同名外部项目。`,
+      409,
+    );
+  }
+
+  for (const existing of params.existingExtraRepos) {
+    let existingReal = existing;
+    try {
+      existingReal = await realpath(existing);
+    } catch {
+      // Keep stored normalized path when an older external folder was moved/deleted
+    }
+    if (existing === realPath || existingReal === realPath) {
+      throw new ExtraRepoValidationError("该外部项目已添加过。", 409);
+    }
+    if (path.basename(existing) === name || path.basename(existingReal) === name) {
+      throw new ExtraRepoValidationError(`已添加过同名外部项目「${name}」。`, 409);
+    }
+  }
+
+  return {
+    id: name,
+    name,
+    path: realPath,
+    source: "manual",
+  };
+}
+
+export async function discoverAllRepos(
+  workspaceRoot: string,
+  extraRepoPaths: readonly string[] = [],
+): Promise<DiscoveredRepo[]> {
+  const workspaceRepos = await discoverWorkspaceRepos(workspaceRoot);
+  if (extraRepoPaths.length === 0) return workspaceRepos;
+
+  const seenIds = new Set(workspaceRepos.map((repo) => repo.id));
+  const seenPaths = new Set(workspaceRepos.map((repo) => repo.path));
+  const manualRepos: DiscoveredRepo[] = [];
+
+  for (const rawPath of extraRepoPaths) {
+    const normalized = normalizeRepoPathInput(rawPath);
+    if (!normalized || isUnderForbiddenPath(normalized)) continue;
+
+    const fallbackName = path.basename(normalized);
+    if (!fallbackName || seenIds.has(fallbackName) || seenPaths.has(normalized)) continue;
+
+    let st;
+    try {
+      st = await lstat(normalized);
+    } catch {
+      seenIds.add(fallbackName);
+      seenPaths.add(normalized);
+      manualRepos.push({
+        id: fallbackName,
+        name: fallbackName,
+        path: normalized,
+        source: "manual",
+        discoveryError: "外部项目目录不存在或无法访问",
+      });
+      continue;
+    }
+
+    if (st.isSymbolicLink()) {
+      seenIds.add(fallbackName);
+      seenPaths.add(normalized);
+      manualRepos.push({
+        id: fallbackName,
+        name: fallbackName,
+        path: normalized,
+        source: "manual",
+        discoveryError: "拒绝读取符号链接目录",
+      });
+      continue;
+    }
+
+    if (!st.isDirectory()) {
+      seenIds.add(fallbackName);
+      seenPaths.add(normalized);
+      manualRepos.push({
+        id: fallbackName,
+        name: fallbackName,
+        path: normalized,
+        source: "manual",
+        discoveryError: "指定路径不是目录",
+      });
+      continue;
+    }
+
+    let realPath: string;
+    try {
+      realPath = await realpath(normalized);
+    } catch {
+      seenIds.add(fallbackName);
+      seenPaths.add(normalized);
+      manualRepos.push({
+        id: fallbackName,
+        name: fallbackName,
+        path: normalized,
+        source: "manual",
+        discoveryError: "无法解析外部项目真实路径",
+      });
+      continue;
+    }
+
+    if (isUnderForbiddenPath(realPath)) continue;
+
+    const realName = path.basename(realPath);
+    if (!realName || seenPaths.has(realPath) || seenIds.has(realName)) continue;
+
+    try {
+      await resolveGitDirs(realPath);
+    } catch (error) {
+      seenIds.add(realName);
+      seenPaths.add(realPath);
+      manualRepos.push({
+        id: realName,
+        name: realName,
+        path: realPath,
+        source: "manual",
+        discoveryError: error instanceof Error ? error.message : "未找到有效的 .git 目录",
+      });
+      continue;
+    }
+
+    seenIds.add(realName);
+    seenPaths.add(realPath);
+    manualRepos.push({
+      id: realName,
+      name: realName,
+      path: realPath,
+      source: "manual",
+    });
+  }
+
+  return [...workspaceRepos, ...manualRepos];
+}
+
+function buildErrorRepoSummary(params: {
+  repo: DiscoveredRepo;
+  pinned: boolean;
+  hidden: boolean;
+  error: string | null;
+}): RepoSummaryItem {
+  const { repo, pinned, hidden, error } = params;
+  return {
+    id: repo.id,
+    name: repo.name,
+    path: repo.path,
+    source: repo.source,
+    branch: "unknown",
+    remote: emptyRemoteStatus(),
+    dirty: false,
+    dirtyCount: 0,
+    totalCommits: 0,
+    latestCommitAt: null,
+    latestCommitDate: null,
+    latestCommitSubject: null,
+    commits7d: 0,
+    commits30d: 0,
+    sparkline8w: [0, 0, 0, 0, 0, 0, 0, 0],
+    hasHealthLedger: false,
+    healthState: "never",
+    lastHealthDate: null,
+    lastHealthLabel: null,
+    lastHealthTone: "neutral",
+    lastHealthSummary: null,
+    lastHealthCommit: null,
+    healthCommitCount: 0,
+    prodCommitsSinceHealth: 0,
+    totalCommitsSinceHealth: 0,
+    additionsSinceHealth: 0,
+    deletionsSinceHealth: 0,
+    tailHealthStreak: 0,
+    todoExists: false,
+    todoOpenCount: 0,
+    pinned,
+    hidden,
+    readError: error,
+  };
 }
 
 async function mapWithConcurrency<T, R>(
@@ -207,11 +470,19 @@ export async function scanWorkspaceOverview(params: {
   todayKey?: string;
 }): Promise<{ etag: string; snapshot: WorkspaceOverviewSnapshot }> {
   const { workspaceRoot, preferences, forceRefresh } = params;
-  const discovered = await discoverWorkspaceRepos(workspaceRoot);
+  const discovered = await discoverAllRepos(workspaceRoot, preferences.extraRepos);
   const pinnedSet = new Set(preferences.pinnedRepos);
   const hiddenSet = new Set(preferences.hiddenRepos);
 
   const loaded = await mapWithConcurrency(discovered, SCAN_CONCURRENCY, async (repo) => {
+    if (repo.discoveryError) {
+      return {
+        repo,
+        digest: `err:${repo.discoveryError}`,
+        record: null,
+        error: repo.discoveryError,
+      };
+    }
     try {
       const { digest, record } = await loadCachedRepoRecord(repo.path, {
         limit: DEFAULT_HISTORY_LIMIT,
@@ -241,7 +512,7 @@ export async function scanWorkspaceOverview(params: {
   hashBuilder.update(referenceDate);
 
   for (const item of loaded) {
-    hashBuilder.update(`${item.repo.id}:${item.digest}\n`);
+    hashBuilder.update(`${item.repo.source}:${item.repo.id}:${item.digest}\n`);
     const pinned = pinnedSet.has(item.repo.id);
     const hidden = hiddenSet.has(item.repo.id);
 
@@ -250,6 +521,7 @@ export async function scanWorkspaceOverview(params: {
         id: item.repo.id,
         name: item.repo.name,
         repoPath: item.repo.path,
+        source: item.repo.source,
         record: item.record,
         referenceDate,
         cooldownThreshold: preferences.cooldownThreshold,
@@ -261,40 +533,14 @@ export async function scanWorkspaceOverview(params: {
         visibleRepoCommits.push({ name: item.repo.name, commits: item.record.commits });
       }
     } else {
-      repos.push({
-        id: item.repo.id,
-        name: item.repo.name,
-        path: item.repo.path,
-        branch: "unknown",
-        remote: emptyRemoteStatus(),
-        dirty: false,
-        dirtyCount: 0,
-        totalCommits: 0,
-        latestCommitAt: null,
-        latestCommitDate: null,
-        latestCommitSubject: null,
-        commits7d: 0,
-        commits30d: 0,
-        sparkline8w: [0, 0, 0, 0, 0, 0, 0, 0],
-        hasHealthLedger: false,
-        healthState: "never",
-        lastHealthDate: null,
-        lastHealthLabel: null,
-        lastHealthTone: "neutral",
-        lastHealthSummary: null,
-        lastHealthCommit: null,
-        healthCommitCount: 0,
-        prodCommitsSinceHealth: 0,
-        totalCommitsSinceHealth: 0,
-        additionsSinceHealth: 0,
-        deletionsSinceHealth: 0,
-        tailHealthStreak: 0,
-        todoExists: false,
-        todoOpenCount: 0,
-        pinned,
-        hidden,
-        readError: item.error,
-      });
+      repos.push(
+        buildErrorRepoSummary({
+          repo: item.repo,
+          pinned,
+          hidden,
+          error: item.error,
+        }),
+      );
     }
   }
 
@@ -340,22 +586,48 @@ export async function resolveAndReadRepoDetail(params: {
   preferences: UserPreferences;
   forceRefresh?: boolean;
   todayKey?: string;
-}) {
+}): Promise<{ etag: string; detail: RepoDetailSnapshot } | null> {
   const { workspaceRoot, repoId, preferences, forceRefresh, todayKey } = params;
   if (!repoId || repoId.includes("/") || repoId.includes("\\") || repoId === "." || repoId === "..") {
     return null;
   }
-  const discovered = await discoverWorkspaceRepos(workspaceRoot);
+  const discovered = await discoverAllRepos(workspaceRoot, preferences.extraRepos);
   const found = discovered.find((item) => item.id === repoId);
   if (!found) return null;
+
+  const pinned = preferences.pinnedRepos.includes(found.id);
+  const hidden = preferences.hiddenRepos.includes(found.id);
+
+  if (found.discoveryError) {
+    const errHash = createHash("sha1")
+      .update(`${found.path}\0${found.discoveryError}`)
+      .digest("hex")
+      .slice(0, 12);
+    return {
+      etag: `"rp-repo-err-${errHash}-${pinned ? 1 : 0}-${hidden ? 1 : 0}"`,
+      detail: {
+        summary: buildErrorRepoSummary({
+          repo: found,
+          pinned,
+          hidden,
+          error: found.discoveryError,
+        }),
+        truncated: false,
+        commits: [],
+        healthLedger: emptyHealthLedger(),
+        todoLedger: emptyTodoLedger(),
+      },
+    };
+  }
 
   return readRepoDetail({
     id: found.id,
     name: found.name,
     repoPath: found.path,
+    source: found.source,
     cooldownThreshold: preferences.cooldownThreshold,
-    pinned: preferences.pinnedRepos.includes(found.id),
-    hidden: preferences.hiddenRepos.includes(found.id),
+    pinned,
+    hidden,
     forceRefresh,
     todayKey,
   });

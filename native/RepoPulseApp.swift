@@ -275,6 +275,42 @@ final class RepoPulseDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     webView.loadHTMLString(html, baseURL: nil)
   }
 
+  // MARK: - Native Directory Picker
+  private func sendNativeCallback(requestId: String, path: String?) {
+    var payload: [String: Any] = ["requestId": requestId]
+    payload["path"] = path ?? NSNull()
+    guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+          let json = String(data: data, encoding: .utf8) else {
+      return
+    }
+    webView.evaluateJavaScript(
+      "window.__repopulseNativeCallback && window.__repopulseNativeCallback(\(json))",
+      completionHandler: nil
+    )
+  }
+
+  private func presentDirectoryPicker(requestId: String) {
+    guard !requestId.isEmpty else { return }
+    if window.attachedSheet != nil {
+      sendNativeCallback(requestId: requestId, path: nil)
+      return
+    }
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.canCreateDirectories = false
+    panel.resolvesAliases = false
+    panel.title = "选择外部 Git 项目根目录"
+    panel.prompt = "添加项目"
+    panel.message = "仅扫描所选项目本身，不会扫描上级或同级目录"
+    panel.beginSheetModal(for: window) { [weak self] response in
+      guard let self else { return }
+      let chosenPath = response == .OK ? panel.url?.path : nil
+      self.sendNativeCallback(requestId: requestId, path: chosenPath)
+    }
+  }
+
   // MARK: - WKScriptMessageHandler
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
     guard message.name == "repopulse",
@@ -290,17 +326,9 @@ final class RepoPulseDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
       }
-    case "reveal":
-      if let rawPath = body["path"] as? String {
-        let resolved = URL(fileURLWithPath: rawPath).resolvingSymlinksInPath().path
-        let forbidden = FileManager.default.homeDirectoryForCurrentUser
-          .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs").path
-        let inWorkspace = resolved == workspaceRootPath || resolved.hasPrefix(workspaceRootPath + "/")
-        let inForbidden = resolved == forbidden || resolved.hasPrefix(forbidden + "/")
-        if inWorkspace && !inForbidden {
-          NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: resolved)])
-        }
-      }
+    case "pickDirectory":
+      let requestId = body["requestId"] as? String ?? ""
+      presentDirectoryPicker(requestId: requestId)
     case "theme":
       if let theme = body["theme"] as? String {
         window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)

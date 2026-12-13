@@ -8,6 +8,7 @@ import {
   Pin,
   PinOff,
   RefreshCw,
+  Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,7 @@ export function RepoDetailPage({
   onRetry,
   onTogglePin,
   onToggleHide,
+  onRemoveRepo,
   onNotify,
 }: {
   detail: RepoDetailSnapshot | null;
@@ -56,6 +58,7 @@ export function RepoDetailPage({
   onRetry: () => void;
   onTogglePin: (repoId: string) => void;
   onToggleHide: (repoId: string) => void;
+  onRemoveRepo: (repoId: string) => void;
   onNotify: (message: string) => void;
 }) {
   const [tab, setTab] = useState<DetailTab>("history");
@@ -102,7 +105,7 @@ export function RepoDetailPage({
 
   async function handleReveal() {
     try {
-      await revealRepoInFinder(summary.id, summary.path);
+      await revealRepoInFinder(summary.id);
     } catch {
       onNotify("无法在 Finder 中定位该目录");
     }
@@ -115,6 +118,7 @@ export function RepoDetailPage({
           <div className="grid min-w-0 flex-1 gap-1.5">
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <h2 className="text-base font-semibold text-foreground">{summary.name}</h2>
+              {summary.source === "manual" && <Badge variant="outline">外部项目</Badge>}
               <Badge variant={stateBadge.variant}>{stateBadge.label}</Badge>
               <span className="inline-flex items-center gap-1 rounded-md bg-surface-sunken px-2 py-0.5 font-mono text-xs text-muted-foreground">
                 <GitBranch aria-hidden="true" className="size-3" />
@@ -145,6 +149,12 @@ export function RepoDetailPage({
               <span>{formatRemoteMetaNote(summary.remote)}</span>
               {summary.todoOpenCount > 0 && <span>待办 {summary.todoOpenCount} 项</span>}
             </div>
+
+            {summary.source === "manual" && (
+              <code className="truncate font-mono text-xs text-muted-foreground">
+                {summary.path}
+              </code>
+            )}
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -159,6 +169,7 @@ export function RepoDetailPage({
               type="button"
               variant="outline"
               size="sm"
+              disabled={Boolean(summary.readError)}
               onClick={() => void handleReveal()}
             >
               <FolderOpen aria-hidden="true" />
@@ -177,22 +188,57 @@ export function RepoDetailPage({
                 <Pin aria-hidden="true" className="size-3.5" />
               )}
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={summary.hidden ? "恢复在总览中显示" : "在总览中隐藏该项目"}
-              onClick={() => onToggleHide(summary.id)}
-            >
-              {summary.hidden ? (
-                <Eye aria-hidden="true" className="size-3.5" />
-              ) : (
-                <EyeOff aria-hidden="true" className="size-3.5" />
-              )}
-            </Button>
+            {summary.source === "manual" ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="移除外部项目"
+                onClick={() => onRemoveRepo(summary.id)}
+              >
+                <Trash2 aria-hidden="true" className="size-3.5" />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={summary.hidden ? "恢复在总览中显示" : "在总览中隐藏该项目"}
+                onClick={() => onToggleHide(summary.id)}
+              >
+                {summary.hidden ? (
+                  <Eye aria-hidden="true" className="size-3.5" />
+                ) : (
+                  <EyeOff aria-hidden="true" className="size-3.5" />
+                )}
+              </Button>
+            )}
           </div>
         </div>
       </section>
+
+      {summary.readError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs"
+        >
+          <div className="flex min-w-0 items-center gap-2 text-foreground">
+            <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-destructive" />
+            <span className="truncate">{summary.readError}</span>
+          </div>
+          {summary.source === "manual" && (
+            <Button
+              type="button"
+              variant="destructive"
+              size="xs"
+              onClick={() => onRemoveRepo(summary.id)}
+            >
+              <Trash2 aria-hidden="true" />
+              <span>移除外部项目</span>
+            </Button>
+          )}
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-3">
         <SegmentedControl

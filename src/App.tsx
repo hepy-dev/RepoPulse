@@ -15,6 +15,7 @@ const FALLBACK_PREFS: UserPreferences = {
   densityMode: "hybrid",
   pinnedRepos: [],
   hiddenRepos: [],
+  extraRepos: [],
 };
 
 interface ToastState {
@@ -175,6 +176,51 @@ export function App() {
     [toggleRepoListItem, pushToast, selectedRepoId, goOverview],
   );
 
+  const handleAddExtraRepo = useCallback(
+    async (repoPath: string) => {
+      const result = await overview.addExtraRepo(repoPath);
+      prefsRef.current = result.preferences;
+      pushToast(`已添加外部项目 ${result.repo.name}`);
+      return result.repo;
+    },
+    [overview, pushToast],
+  );
+
+  const handleRemoveExtraRepo = useCallback(
+    async (repoId: string) => {
+      try {
+        const result = await overview.removeExtraRepo(repoId);
+        prefsRef.current = result.preferences;
+        if (selectedRepoId === repoId) {
+          goOverview();
+        }
+        const restorePath = result.removedPath;
+        pushToast(
+          `已移除外部项目 ${repoId}`,
+          restorePath
+            ? {
+                undoLabel: "撤销",
+                onUndo: () => {
+                  void overview
+                    .addExtraRepo(restorePath)
+                    .then((restored) => {
+                      prefsRef.current = restored.preferences;
+                      pushToast(`已恢复外部项目 ${restored.repo.name}`);
+                    })
+                    .catch((err) => {
+                      pushToast(err instanceof Error ? err.message : "恢复外部项目失败");
+                    });
+                },
+              }
+            : undefined,
+        );
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : "移除外部项目失败");
+      }
+    },
+    [overview, selectedRepoId, goOverview, pushToast],
+  );
+
   const handleRefresh = useCallback(() => {
     overview.refresh();
     if (selectedRepoId) detail.refresh();
@@ -197,6 +243,8 @@ export function App() {
           onRefresh={handleRefresh}
           onToggleTheme={toggleTheme}
           onUpdatePreferences={(patch) => void handleUpdatePreferences(patch)}
+          onAddExtraRepo={handleAddExtraRepo}
+          onRemoveExtraRepo={handleRemoveExtraRepo}
         />
 
       <main className="mx-auto max-w-5xl px-4 py-5 pb-12 sm:px-6">
@@ -210,6 +258,7 @@ export function App() {
             onRetry={detail.refresh}
             onTogglePin={handleTogglePin}
             onToggleHide={handleToggleHide}
+            onRemoveRepo={(id) => void handleRemoveExtraRepo(id)}
             onNotify={(msg) => pushToast(msg)}
           />
         ) : overview.error && !overview.snapshot ? (
@@ -235,6 +284,7 @@ export function App() {
             onDensityChange={handleDensityChange}
             onTogglePin={handleTogglePin}
             onHideRepo={handleToggleHide}
+            onRemoveRepo={(id) => void handleRemoveExtraRepo(id)}
           />
         ) : null}
       </main>

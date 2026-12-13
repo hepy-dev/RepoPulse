@@ -6,6 +6,8 @@ export type DiffScaleBlock = "add" | "del" | "empty";
 
 export type DensityMode = "hybrid" | "dense" | "editorial";
 
+export type RepoSource = "workspace" | "manual";
+
 export type RepoHealthState = "due" | "streak" | "cooldown" | "quiet" | "never";
 
 export type HealthBadgeTone = "healthy" | "incremental" | "warning" | "danger" | "neutral";
@@ -104,6 +106,7 @@ export interface RepoSummaryItem {
   id: string;
   name: string;
   path: string;
+  source: RepoSource;
   branch: string;
   remote: RepoRemoteStatus;
   dirty: boolean;
@@ -164,6 +167,7 @@ export interface UserPreferences {
   densityMode: DensityMode;
   pinnedRepos: string[];
   hiddenRepos: string[];
+  extraRepos: string[];
 }
 
 export interface WorkspaceOverviewSnapshot {

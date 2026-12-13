@@ -19,6 +19,7 @@ import type {
   RepoCommit,
   RepoDetailSnapshot,
   RepoRemoteStatus,
+  RepoSource,
   RepoSummaryItem,
   TodoLedgerData,
 } from "../src/lib/types.ts";
@@ -175,7 +176,7 @@ export function clearRepoCache(): void {
   repoCache.clear();
 }
 
-async function resolveGitDirs(repoRoot: string): Promise<ResolvedGitDirs> {
+export async function resolveGitDirs(repoRoot: string): Promise<ResolvedGitDirs> {
   const dotGitPath = path.join(repoRoot, ".git");
   const info = await lstat(dotGitPath);
   if (info.isSymbolicLink()) {
@@ -550,6 +551,7 @@ export function buildRepoSummary(params: {
   id: string;
   name: string;
   repoPath: string;
+  source?: RepoSource;
   record: CachedRepoRecord;
   referenceDate: string;
   cooldownThreshold: number;
@@ -560,6 +562,7 @@ export function buildRepoSummary(params: {
     id,
     name,
     repoPath,
+    source = "workspace",
     record,
     referenceDate,
     cooldownThreshold,
@@ -655,6 +658,7 @@ export function buildRepoSummary(params: {
     id,
     name,
     path: repoPath,
+    source,
     branch: record.branch,
     remote: record.remote,
     dirty: record.dirty,
@@ -691,12 +695,14 @@ export async function readRepoDetail(params: {
   id: string;
   name: string;
   repoPath: string;
+  source?: RepoSource;
   cooldownThreshold: number;
   pinned: boolean;
   hidden: boolean;
   forceRefresh?: boolean;
   todayKey?: string;
 }): Promise<{ etag: string; detail: RepoDetailSnapshot }> {
+  const source = params.source ?? "workspace";
   const { digest, record } = await loadCachedRepoRecord(params.repoPath, {
     limit: DEFAULT_HISTORY_LIMIT,
     forceRefresh: params.forceRefresh,
@@ -710,6 +716,7 @@ export async function readRepoDetail(params: {
     id: params.id,
     name: params.name,
     repoPath: params.repoPath,
+    source,
     record,
     referenceDate,
     cooldownThreshold: params.cooldownThreshold,
@@ -717,7 +724,7 @@ export async function readRepoDetail(params: {
     hidden: params.hidden,
   });
 
-  const etag = `"rp-repo-${digest}-${params.cooldownThreshold}-${params.pinned ? 1 : 0}-${params.hidden ? 1 : 0}"`;
+  const etag = `"rp-repo-${digest}-${source}-${params.cooldownThreshold}-${params.pinned ? 1 : 0}-${params.hidden ? 1 : 0}"`;
   return {
     etag,
     detail: {
