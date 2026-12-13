@@ -68,7 +68,7 @@ This compiles the Vite bundle, generates `AppIcon.icns`, compiles the Swift `WKW
 
 ## Conventions (Optional & Loose-Coupled)
 
-RepoPulse works out of the box on any folder of plain Git repositories. If your repos also maintain periodic code health audits or root task lists, RepoPulse recognizes them automatically:
+RepoPulse works out of the box on any folder of plain Git repositories. If your repos also maintain periodic code health audits—for example using the companion read-only Agent Skill **[code-health-check](https://github.com/hepy-dev/code-health-check)**—or root task lists, RepoPulse recognizes them automatically:
 
 - **Checkup commits**: Conventional commits scoped to `(health)` (e.g., `refactor(health): ...`, `chore(health): ...`, `docs(health): ...`, excluding `feat(health)`) or bracketed `[health]` markers are detected as health checkup milestones and reset the cooldown counter.
 - **Health ledger (`CODE_HEALTH.md`)**: Root Markdown file containing checkup history entries (date, status, metrics, landed/deferred summary) and an optional exemption list. Custom or evolving formats gracefully fall back to raw Markdown rendering.

@@ -68,7 +68,7 @@ REPOPULSE_WORKSPACE=/path/to/your/workspace npm run build:app
 
 ## 可选约定（松耦合，零强绑定）
 
-即使目录下只有普通 Git 仓库，RepoPulse 也能开箱即用。若项目同时维护了定期代码体检或根目录待办，会自动识别并汇总：
+即使目录下只有普通 Git 仓库，RepoPulse 也能开箱即用。若项目同时配合只读代码体检技能 **[code-health-check](https://github.com/hepy-dev/code-health-check)** 做定期体检或维护根目录待办，会自动识别并汇总：
 
 - **体检提交标记**：包含 `(health)` 作用域的约定式提交（如 `refactor(health): ...`、`chore(health): ...`、`docs(health): ...`，刻意排除 `feat(health)`）或 `[health]` 标记，会被识别为体检里程碑并重置后续新增业务代码提交计数。
 - **体检台账（`CODE_HEALTH.md`）**：根目录 Markdown 文件，记录历次体检快照与已豁免清单；即使自定义了书写格式，也会优雅降级展示 Markdown 原文。
