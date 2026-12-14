@@ -275,7 +275,9 @@ export function RepoDetailPage({
       {activeTab === "todo" && (
         <RepoTodoTab
           ledger={todoLedger}
+          repoName={summary.name}
           onRevealTodo={todoLedger.exists ? () => void handleReveal("todo") : undefined}
+          onNotify={onNotify}
         />
       )}
     </div>

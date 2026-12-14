@@ -344,7 +344,12 @@ export function WorkspaceTodosPage({
                   ) : (
                     <div className="grid gap-2">
                       {openItems.length > 0 ? (
-                        <TodoOpenItemsList items={openItems} />
+                        <TodoOpenItemsList
+                          items={openItems}
+                          repoName={item.repoName}
+                          onCopied={() => onNotify(`已复制 ${item.repoName} 的待办内容`)}
+                          onCopyError={() => onNotify("复制失败，请重试")}
+                        />
                       ) : (
                         <p className="text-xs text-muted-foreground">
                           {hasQuery ? "未完成项无匹配结果。" : "当前没有未完成待办。"}

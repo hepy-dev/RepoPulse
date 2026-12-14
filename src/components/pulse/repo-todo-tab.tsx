@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronRight, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { TodoLedgerData, TodoSectionItem } from "@/lib/types";
@@ -11,31 +12,62 @@ const VIEW_MODES = [
   { value: "raw", label: "Markdown 原文" },
 ] as const;
 
-export function TodoOpenItemsList({ items }: { items: readonly TodoSectionItem[] }) {
+export function formatTodoCopyText(item: TodoSectionItem, repoName?: string): string {
+  const header = repoName ? `[${repoName}] ${item.title}` : item.title;
+  return item.body ? `${header}\n\n${item.body}` : header;
+}
+
+export function TodoOpenItemsList({
+  items,
+  repoName,
+  onCopied,
+  onCopyError,
+}: {
+  items: readonly TodoSectionItem[];
+  repoName?: string;
+  onCopied?: (item: TodoSectionItem) => void;
+  onCopyError?: () => void;
+}) {
   return (
     <ul className="divide-y divide-border">
       {items.map((item, idx) => (
-        <li key={`${item.title}-${idx}`} className="py-2.5 first:pt-1 last:pb-1">
-          {item.body ? (
-            <details className="rp-commit-details">
-              <summary className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
-                <span className="min-w-0 leading-relaxed">
-                  <MarkdownInline text={item.title} />
-                </span>
-                <ChevronRight
-                  aria-hidden="true"
-                  className="rp-commit-chevron size-3.5 shrink-0 text-muted-foreground"
-                />
-              </summary>
-              <div className="mt-2 rounded-lg bg-surface-sunken px-3 py-2">
-                <MarkdownView content={item.body} />
-              </div>
-            </details>
-          ) : (
-            <p className="text-xs leading-relaxed text-foreground">
-              <MarkdownInline text={item.title} />
-            </p>
-          )}
+        <li
+          key={`${item.title}-${idx}`}
+          className="group/todo flex items-start justify-between gap-2 py-2.5 first:pt-1 last:pb-1"
+        >
+          <div className="min-w-0 flex-1">
+            {item.body ? (
+              <details className="rp-commit-details">
+                <summary className="flex items-start gap-1.5 text-xs font-medium text-foreground">
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="rp-commit-chevron mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                  />
+                  <span className="min-w-0 leading-relaxed">
+                    <MarkdownInline text={item.title} />
+                  </span>
+                </summary>
+                <div className="mt-2 ml-5 rounded-lg bg-surface-sunken px-3 py-2">
+                  <MarkdownView content={item.body} />
+                </div>
+              </details>
+            ) : (
+              <p className="text-xs leading-relaxed text-foreground">
+                <MarkdownInline text={item.title} />
+              </p>
+            )}
+          </div>
+          <CopyButton
+            value={formatTodoCopyText(item, repoName)}
+            label="复制"
+            copiedLabel="已复制"
+            ariaLabel={`复制待办：${item.title.slice(0, 32)}`}
+            variant="ghost"
+            size="xs"
+            onCopied={() => onCopied?.(item)}
+            onCopyError={() => onCopyError?.()}
+            className="-mt-0.5 shrink-0 text-muted-foreground opacity-100 transition-opacity duration-[var(--ui-dur-fast)] hover:text-foreground data-[copied=true]:opacity-100 sm:opacity-0 sm:group-hover/todo:opacity-100 sm:group-focus-within/todo:opacity-100"
+          />
         </li>
       ))}
     </ul>
@@ -59,10 +91,14 @@ export function TodoCompletedItemsList({ items }: { items: readonly TodoSectionI
 
 export function RepoTodoTab({
   ledger,
+  repoName,
   onRevealTodo,
+  onNotify,
 }: {
   ledger: TodoLedgerData;
+  repoName?: string;
   onRevealTodo?: () => void;
+  onNotify?: (message: string) => void;
 }) {
   const [mode, setMode] = useState<"structured" | "raw">(
     ledger.parseDegraded ? "raw" : "structured",
@@ -119,7 +155,12 @@ export function RepoTodoTab({
             </div>
 
             {ledger.openItems.length > 0 ? (
-              <TodoOpenItemsList items={ledger.openItems} />
+              <TodoOpenItemsList
+                items={ledger.openItems}
+                repoName={repoName}
+                onCopied={() => onNotify?.("已复制待办内容")}
+                onCopyError={() => onNotify?.("复制失败，请重试")}
+              />
             ) : (
               <p className="text-xs text-muted-foreground">当前没有未完成待办。</p>
             )}

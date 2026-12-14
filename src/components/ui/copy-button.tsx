@@ -7,6 +7,7 @@ export interface CopyButtonProps {
   value: string;
   label?: string;
   copiedLabel?: string;
+  ariaLabel?: string;
   resetMs?: number;
   variant?: "outline" | "secondary" | "ghost" | "default";
   size?: "xs" | "sm" | "default";
@@ -19,6 +20,7 @@ export function CopyButton({
   value,
   label = "复制",
   copiedLabel = "已复制",
+  ariaLabel,
   resetMs = 1500,
   variant = "outline",
   size = "sm",
@@ -56,7 +58,8 @@ export function CopyButton({
       variant={variant}
       size={size}
       onClick={handleCopy}
-      aria-label={copied ? copiedLabel : label}
+      aria-label={copied ? copiedLabel : (ariaLabel ?? label)}
+      data-copied={copied ? "true" : undefined}
       className={className}
     >
       <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center">
