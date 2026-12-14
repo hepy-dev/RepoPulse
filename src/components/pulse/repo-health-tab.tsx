@@ -10,6 +10,7 @@ import type {
   RepoCommit,
   RepoSummaryItem,
 } from "@/lib/types";
+import { HealthCommitsHelpButton, HealthCommitsValue } from "./health-commits-metric";
 import { MarkdownInline, MarkdownView } from "./markdown-view";
 
 function badgeVariantForTone(tone: HealthBadgeTone) {
@@ -96,12 +97,16 @@ export function RepoHealthTab({
     <div className="rp-fade-in grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
-          <span>
-            距上次体检新增{" "}
-            <strong className="font-medium text-foreground">
-              {summary.prodCommitsSinceHealth} 次代码提交
-            </strong>
-            （共 {summary.totalCommitsSinceHealth} 次 · 阈值 {cooldownThreshold} 次）
+          <span className="inline-flex items-center gap-1">
+            <HealthCommitsValue
+              repo={summary}
+              cooldownThreshold={cooldownThreshold}
+              mode="summary"
+            />
+            <HealthCommitsHelpButton
+              cooldownThreshold={cooldownThreshold}
+              align="start"
+            />
           </span>
           {(summary.additionsSinceHealth > 0 || summary.deletionsSinceHealth > 0) && (
             <span>

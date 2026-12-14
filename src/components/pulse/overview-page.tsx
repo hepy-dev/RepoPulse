@@ -16,6 +16,11 @@ import type {
 import { cn } from "@/lib/utils";
 import { WorkspaceActivityHeatmap } from "./activity-heatmap";
 import {
+  HealthCommitsHeader,
+  HealthCommitsHelpButton,
+  HealthCommitsValue,
+} from "./health-commits-metric";
+import {
   isRemoteAttention,
   RemoteSyncBadge,
   remoteSearchKeywords,
@@ -121,6 +126,7 @@ function RepoQuickActions({
 function DueFocusCard({
   repo,
   referenceDate,
+  cooldownThreshold,
   onSelect,
   onTogglePin,
   onHide,
@@ -128,6 +134,7 @@ function DueFocusCard({
 }: {
   repo: RepoSummaryItem;
   referenceDate: string;
+  cooldownThreshold: number;
   onSelect: (id: string, tab?: DetailTab) => void;
   onTogglePin: (id: string) => void;
   onHide: (id: string) => void;
@@ -167,9 +174,12 @@ function DueFocusCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <span className="text-xs font-medium whitespace-nowrap text-warning tabular-nums">
-            +{repo.prodCommitsSinceHealth} 代码提交
-          </span>
+          <HealthCommitsValue
+            repo={repo}
+            cooldownThreshold={cooldownThreshold}
+            referenceDate={referenceDate}
+            mode="due"
+          />
           <RepoQuickActions
             repo={repo}
             onTogglePin={onTogglePin}
@@ -216,6 +226,7 @@ function DueFocusCard({
 function EditorialCard({
   repo,
   referenceDate,
+  cooldownThreshold,
   onSelect,
   onTogglePin,
   onHide,
@@ -223,6 +234,7 @@ function EditorialCard({
 }: {
   repo: RepoSummaryItem;
   referenceDate: string;
+  cooldownThreshold: number;
   onSelect: (id: string, tab?: DetailTab) => void;
   onTogglePin: (id: string) => void;
   onHide: (id: string) => void;
@@ -289,10 +301,13 @@ function EditorialCard({
               ? `${healthDateShort}${repo.lastHealthLabel ? ` · ${repo.lastHealthLabel}` : ""}`
               : "暂无记录"}
           </span>
-          <span className={meta.isWarn ? "font-medium text-foreground" : undefined}>
-            体检后 {repo.prodCommitsSinceHealth} 次代码提交（共 {repo.totalCommitsSinceHealth}{" "}
-            次）
-          </span>
+          <HealthCommitsValue
+            repo={repo}
+            cooldownThreshold={cooldownThreshold}
+            referenceDate={referenceDate}
+            mode="inline"
+            className={meta.isWarn ? "text-foreground" : undefined}
+          />
           {repo.todoOpenCount > 0 && (
             <Button
               type="button"
@@ -329,6 +344,7 @@ function shortHealthLabel(label: string | null): string | null {
 function CompactRepoRow({
   repo,
   referenceDate,
+  cooldownThreshold,
   onSelect,
   onTogglePin,
   onHide,
@@ -336,6 +352,7 @@ function CompactRepoRow({
 }: {
   repo: RepoSummaryItem;
   referenceDate: string;
+  cooldownThreshold: number;
   onSelect: (id: string, tab?: DetailTab) => void;
   onTogglePin: (id: string) => void;
   onHide: (id: string) => void;
@@ -398,18 +415,12 @@ function CompactRepoRow({
         </span>
       )}
 
-      <span
-        className={cn(
-          "whitespace-nowrap text-right tabular-nums sm:text-left",
-          meta.isWarn ? "font-medium text-warning" : "text-muted-foreground",
-        )}
-      >
-        +{repo.prodCommitsSinceHealth} 代码
-        <span className="hidden text-muted-foreground sm:inline">
-          {" "}
-          / 共 {repo.totalCommitsSinceHealth}
-        </span>
-      </span>
+      <HealthCommitsValue
+        repo={repo}
+        cooldownThreshold={cooldownThreshold}
+        referenceDate={referenceDate}
+        mode="compact"
+      />
 
       <div className="hidden justify-end sm:flex">
         <Sparkline bars={repo.sparkline8w} highlight={meta.isWarn} />
@@ -753,8 +764,14 @@ export function OverviewPage({
                 <h2 className="font-semibold text-foreground">
                   待关注 · {dueInHybrid.length}
                 </h2>
-                <span className="text-muted-foreground tabular-nums">
-                  体检后代码提交达到 {snapshot.preferences.cooldownThreshold} 次阈值
+                <span className="inline-flex items-center gap-1 text-muted-foreground tabular-nums">
+                  <span>
+                    体检后代码提交达到 {snapshot.preferences.cooldownThreshold} 次阈值
+                  </span>
+                  <HealthCommitsHelpButton
+                    cooldownThreshold={snapshot.preferences.cooldownThreshold}
+                    align="end"
+                  />
                 </span>
               </div>
               <div
@@ -768,6 +785,7 @@ export function OverviewPage({
                     key={repo.id}
                     repo={repo}
                     referenceDate={snapshot.referenceDate}
+                    cooldownThreshold={snapshot.preferences.cooldownThreshold}
                     onSelect={onSelectRepo}
                     onTogglePin={onTogglePin}
                     onHide={onHideRepo}
@@ -797,7 +815,9 @@ export function OverviewPage({
                   <span>项目</span>
                   <span className="hidden md:block">远端</span>
                   <span>上次体检</span>
-                  <span className="text-right sm:text-left">体检后提交</span>
+                  <HealthCommitsHeader
+                    cooldownThreshold={snapshot.preferences.cooldownThreshold}
+                  />
                   <span className="hidden text-right sm:block">近 8 周</span>
                   <span className="hidden text-right sm:block">待办</span>
                   <span className="hidden text-right sm:block" aria-hidden="true" />
@@ -808,6 +828,7 @@ export function OverviewPage({
                       key={repo.id}
                       repo={repo}
                       referenceDate={snapshot.referenceDate}
+                      cooldownThreshold={snapshot.preferences.cooldownThreshold}
                       onSelect={onSelectRepo}
                       onTogglePin={onTogglePin}
                       onHide={onHideRepo}
@@ -830,7 +851,9 @@ export function OverviewPage({
             <span>项目</span>
             <span className="hidden md:block">远端</span>
             <span>上次体检</span>
-            <span className="text-right sm:text-left">体检后代码提交</span>
+            <HealthCommitsHeader
+              cooldownThreshold={snapshot.preferences.cooldownThreshold}
+            />
             <span className="hidden text-right sm:block">近 8 周</span>
             <span className="hidden text-right sm:block">待办</span>
             <span className="hidden text-right sm:block" aria-hidden="true" />
@@ -841,6 +864,7 @@ export function OverviewPage({
                 key={repo.id}
                 repo={repo}
                 referenceDate={snapshot.referenceDate}
+                cooldownThreshold={snapshot.preferences.cooldownThreshold}
                 onSelect={onSelectRepo}
                 onTogglePin={onTogglePin}
                 onHide={onHideRepo}
@@ -856,6 +880,7 @@ export function OverviewPage({
               key={repo.id}
               repo={repo}
               referenceDate={snapshot.referenceDate}
+              cooldownThreshold={snapshot.preferences.cooldownThreshold}
               onSelect={onSelectRepo}
               onTogglePin={onTogglePin}
               onHide={onHideRepo}

@@ -18,6 +18,7 @@ import { SkeletonCard, useDelayedLoading } from "@/components/ui/skeleton-card";
 import { revealRepoInFinder } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/git-analytics";
 import type { DetailTab, RepoDetailSnapshot, RepoHealthState } from "@/lib/types";
+import { HealthCommitsValue } from "./health-commits-metric";
 import { formatRemoteMetaNote, RemoteSyncBadge } from "./remote-sync-badge";
 import { RepoHealthTab } from "./repo-health-tab";
 import { RepoHistoryTab } from "./repo-history-tab";
@@ -140,14 +141,11 @@ export function RepoDetailPage({
                   ? `${summary.lastHealthDate}${summary.lastHealthLabel ? ` · ${summary.lastHealthLabel}` : ""}`
                   : "暂无记录"}
               </span>
-              <span
-                className={
-                  summary.healthState === "due" ? "font-medium text-warning" : undefined
-                }
-              >
-                体检后 {summary.prodCommitsSinceHealth} 次代码提交（共{" "}
-                {summary.totalCommitsSinceHealth} 次）
-              </span>
+              <HealthCommitsValue
+                repo={summary}
+                cooldownThreshold={cooldownThreshold}
+                mode="inline"
+              />
               <span>最近提交于 {formatRelativeTime(summary.latestCommitAt)}</span>
               <span>{formatRemoteMetaNote(summary.remote)}</span>
               {summary.todoOpenCount > 0 && <span>待办 {summary.todoOpenCount} 项</span>}

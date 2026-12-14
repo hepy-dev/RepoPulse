@@ -263,6 +263,9 @@ export function AppHeader({
                       onUpdatePreferences({ cooldownThreshold: Number(next) })
                     }
                   />
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    仅计入改动生产源码的提交，文档、样式、配置与测试不计入。
+                  </p>
                 </div>
 
                 <div className="grid gap-2 border-t border-border pt-3">
