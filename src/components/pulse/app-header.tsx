@@ -33,16 +33,22 @@ function getRepoBaseName(repoPath: string): string {
   return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
 }
 
+export type PrimaryView = "overview" | "todos";
+
 export function AppHeader({
+  activeView,
   selectedRepoName,
+  backLabel = "总览",
   workspaceRoot,
   visibleRepoCount,
   dueRepoCount,
   behindRepoCount,
   aheadRepoCount,
+  totalOpenTodos,
   preferences,
   refreshing,
   theme,
+  onSelectView,
   onBack,
   onRefresh,
   onToggleTheme,
@@ -50,15 +56,19 @@ export function AppHeader({
   onAddExtraRepo,
   onRemoveExtraRepo,
 }: {
+  activeView: PrimaryView;
   selectedRepoName: string | null;
+  backLabel?: string;
   workspaceRoot: string | null;
   visibleRepoCount: number;
   dueRepoCount: number;
   behindRepoCount: number;
   aheadRepoCount: number;
+  totalOpenTodos: number;
   preferences: UserPreferences;
   refreshing: boolean;
   theme: ThemeMode;
+  onSelectView: (view: PrimaryView) => void;
   onBack: () => void;
   onRefresh: () => void;
   onToggleTheme: () => void;
@@ -79,6 +89,15 @@ export function AppHeader({
       ? preferences.cooldownThreshold
       : 5,
   );
+
+  const navOptions = [
+    { value: "overview" as const, label: "总览" },
+    {
+      value: "todos" as const,
+      label: "待办",
+      count: totalOpenTodos > 0 ? totalOpenTodos : undefined,
+    },
+  ];
 
   async function submitExtraPath(rawPath: string, fromNativePicker = false) {
     const candidate = rawPath.trim();
@@ -143,7 +162,7 @@ export function AppHeader({
                 className="-ml-2 text-muted-foreground hover:text-foreground"
               >
                 <ArrowLeft aria-hidden="true" />
-                <span>总览</span>
+                <span>{backLabel}</span>
               </Button>
               <span className="text-muted-foreground/50" aria-hidden="true">
                 /
@@ -153,26 +172,34 @@ export function AppHeader({
               </h1>
             </>
           ) : (
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span
-                aria-hidden="true"
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border-control bg-card text-foreground shadow-xs"
-              >
-                <Activity className="size-3.5" />
-              </span>
-              <div className="flex min-w-0 items-baseline gap-2.5">
-                <h1 className="text-sm font-semibold tracking-tight text-foreground">
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+              <div className="flex shrink-0 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border-control bg-card text-foreground shadow-xs"
+                >
+                  <Activity className="size-3.5" />
+                </span>
+                <h1 className="sr-only text-sm font-semibold tracking-tight text-foreground sm:not-sr-only">
                   RepoPulse
                 </h1>
-                {visibleRepoCount > 0 && (
-                  <span className="hidden truncate text-xs text-muted-foreground tabular-nums sm:inline">
-                    {visibleRepoCount} 个仓库
-                    {dueRepoCount > 0 ? ` · ${dueRepoCount} 待体检` : " · 均在冷却期内"}
-                    {behindRepoCount > 0 ? ` · ${behindRepoCount} 落后远端` : ""}
-                    {aheadRepoCount > 0 ? ` · ${aheadRepoCount} 待推送` : ""}
-                  </span>
-                )}
               </div>
+
+              <SegmentedControl
+                label="主视图切换"
+                options={navOptions}
+                value={activeView}
+                onChange={onSelectView}
+              />
+
+              {activeView === "overview" && visibleRepoCount > 0 && (
+                <span className="hidden truncate text-xs text-muted-foreground tabular-nums lg:inline">
+                  {visibleRepoCount} 个仓库
+                  {dueRepoCount > 0 ? ` · ${dueRepoCount} 待体检` : " · 均在冷却期内"}
+                  {behindRepoCount > 0 ? ` · ${behindRepoCount} 落后远端` : ""}
+                  {aheadRepoCount > 0 ? ` · ${aheadRepoCount} 待推送` : ""}
+                </span>
+              )}
             </div>
           )}
         </div>

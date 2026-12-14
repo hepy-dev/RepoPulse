@@ -19,6 +19,7 @@ import {
   ExtraRepoValidationError,
   resolveAndReadRepoDetail,
   scanWorkspaceOverview,
+  scanWorkspaceTodos,
   validateExtraRepoCandidate,
 } from "../workspace-scanner.ts";
 
@@ -607,6 +608,68 @@ describe("workspace-scanner (real temporary git repos)", () => {
       assert.equal(missingDetail.detail.commits.length, 0);
     } finally {
       await rm(extParent, { recursive: true, force: true });
+    }
+  });
+
+  it("aggregates workspace TODO.md ledgers with sorting, hidden filtering, and cache invalidation", async () => {
+    const betaTodoPath = path.join(tmpRoot, "beta-tool", "TODO.md");
+    try {
+      const first = await scanWorkspaceTodos({
+        workspaceRoot: tmpRoot,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      assert.ok(first.etag.startsWith('"rp-todos-'));
+      assert.equal(first.snapshot.stats.visibleRepos, 2);
+      assert.equal(first.snapshot.stats.reposWithLedger, 1);
+      assert.equal(first.snapshot.stats.reposWithOpenTodos, 1);
+      assert.equal(first.snapshot.stats.totalOpenTodos, 2);
+      assert.equal(first.snapshot.stats.totalCompletedTodos, 1);
+      assert.deepEqual(
+        first.snapshot.items.map((item) => item.repoId),
+        ["alpha-app"],
+      );
+
+      // Hidden repos are excluded from aggregated todos
+      const hiddenAlpha = await scanWorkspaceTodos({
+        workspaceRoot: tmpRoot,
+        preferences: { ...DEFAULT_PREFERENCES, hiddenRepos: ["alpha-app"] },
+        todayKey: "2026-12-13",
+      });
+      assert.equal(hiddenAlpha.snapshot.stats.visibleRepos, 1);
+      assert.equal(hiddenAlpha.snapshot.stats.reposWithLedger, 0);
+      assert.equal(hiddenAlpha.snapshot.items.length, 0);
+
+      // Adding a cleared TODO.md in beta-tool puts active alpha-app first unless beta-tool is pinned
+      await writeFile(
+        betaTodoPath,
+        `# beta-tool 待办\n更新：2026-12-13。\n\n## 待办\n\n## 完成记录\n- 2026-12-12 清理旧参数\n`,
+      );
+      const second = await scanWorkspaceTodos({
+        workspaceRoot: tmpRoot,
+        preferences: DEFAULT_PREFERENCES,
+        todayKey: "2026-12-13",
+      });
+      assert.notEqual(second.etag, first.etag);
+      assert.equal(second.snapshot.stats.reposWithLedger, 2);
+      assert.equal(second.snapshot.stats.reposWithOpenTodos, 1);
+      assert.equal(second.snapshot.stats.totalCompletedTodos, 2);
+      assert.deepEqual(
+        second.snapshot.items.map((item) => item.repoId),
+        ["alpha-app", "beta-tool"],
+      );
+
+      const pinnedBeta = await scanWorkspaceTodos({
+        workspaceRoot: tmpRoot,
+        preferences: { ...DEFAULT_PREFERENCES, pinnedRepos: ["beta-tool"] },
+        todayKey: "2026-12-13",
+      });
+      assert.deepEqual(
+        pinnedBeta.snapshot.items.map((item) => item.repoId),
+        ["beta-tool", "alpha-app"],
+      );
+    } finally {
+      await rm(betaTodoPath, { force: true });
     }
   });
 });

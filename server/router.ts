@@ -16,6 +16,7 @@ import {
   ExtraRepoValidationError,
   resolveAndReadRepoDetail,
   scanWorkspaceOverview,
+  scanWorkspaceTodos,
   validateExtraRepoCandidate,
 } from "./workspace-scanner.ts";
 
@@ -159,6 +160,23 @@ export function createRequestHandler(config: RouterConfig) {
         return;
       }
 
+      if (pathname === "/api/todos" && method === "GET") {
+        const forceRefresh = url.searchParams.get("refresh") === "1";
+        const preferences = await readPreferences();
+        const { etag, snapshot } = await scanWorkspaceTodos({
+          workspaceRoot: config.workspaceRoot,
+          preferences,
+          forceRefresh,
+        });
+        if (!forceRefresh && matchesIfNoneMatch(req, etag)) {
+          res.writeHead(304, { "Cache-Control": "no-store", ETag: etag });
+          res.end();
+          return;
+        }
+        sendJson(res, 200, snapshot, { ETag: etag });
+        return;
+      }
+
       if (pathname === "/api/preferences" && method === "GET") {
         const preferences = await readPreferences();
         sendJson(res, 200, preferences);
@@ -227,6 +245,7 @@ export function createRequestHandler(config: RouterConfig) {
           return;
         }
         const repoId = decodeURIComponent(revealMatch[1]);
+        const target = url.searchParams.get("target") === "todo" ? "todo" : "repo";
         const preferences = await readPreferences();
         const discovered = await discoverAllRepos(config.workspaceRoot, preferences.extraRepos);
         const found = discovered.find((item) => item.id === repoId);
@@ -234,8 +253,37 @@ export function createRequestHandler(config: RouterConfig) {
           sendJson(res, 404, { error: "未找到对应项目目录。" });
           return;
         }
-        await execFileAsync("open", ["-R", found.path], { timeout: 5_000 });
-        sendJson(res, 200, { ok: true, path: found.path });
+        const realRepoRoot = await realpath(found.path);
+        if (isUnderForbiddenPath(realRepoRoot)) {
+          sendJson(res, 403, { error: "目标路径位于受限目录。" });
+          return;
+        }
+        let revealPath = realRepoRoot;
+        if (target === "todo") {
+          const todoCandidate = path.join(realRepoRoot, "TODO.md");
+          let todoStat;
+          try {
+            todoStat = await lstat(todoCandidate);
+          } catch {
+            sendJson(res, 404, { error: "未找到该项目的 TODO.md 文件。" });
+            return;
+          }
+          if (todoStat.isSymbolicLink() || !todoStat.isFile()) {
+            sendJson(res, 404, { error: "未找到可定位的 TODO.md 文件。" });
+            return;
+          }
+          const realTodoPath = await realpath(todoCandidate);
+          if (
+            !realTodoPath.startsWith(`${realRepoRoot}${path.sep}`) ||
+            isUnderForbiddenPath(realTodoPath)
+          ) {
+            sendJson(res, 403, { error: "目标文件不在当前项目目录内。" });
+            return;
+          }
+          revealPath = realTodoPath;
+        }
+        await execFileAsync("open", ["-R", revealPath], { timeout: 5_000 });
+        sendJson(res, 200, { ok: true, path: revealPath });
         return;
       }
 

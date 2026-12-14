@@ -6,6 +6,8 @@ export type DiffScaleBlock = "add" | "del" | "empty";
 
 export type DensityMode = "hybrid" | "dense" | "editorial";
 
+export type DetailTab = "history" | "health" | "todo";
+
 export type RepoSource = "workspace" | "manual";
 
 export type RepoHealthState = "due" | "streak" | "cooldown" | "quiet" | "never";
@@ -196,4 +198,29 @@ export interface RepoDetailSnapshot {
   commits: RepoCommit[];
   healthLedger: HealthLedgerData;
   todoLedger: TodoLedgerData;
+}
+
+export interface WorkspaceRepoTodoItem {
+  repoId: string;
+  repoName: string;
+  repoPath: string;
+  source: RepoSource;
+  branch: string;
+  pinned: boolean;
+  latestCommitAt: string | null;
+  todoLedger: TodoLedgerData;
+}
+
+export interface WorkspaceTodosSnapshot {
+  workspaceRoot: string;
+  scannedAt: string;
+  referenceDate: string;
+  stats: {
+    visibleRepos: number;
+    reposWithLedger: number;
+    reposWithOpenTodos: number;
+    totalOpenTodos: number;
+    totalCompletedTodos: number;
+  };
+  items: WorkspaceRepoTodoItem[];
 }

@@ -3,6 +3,7 @@ import type {
   RepoDetailSnapshot,
   UserPreferences,
   WorkspaceOverviewSnapshot,
+  WorkspaceTodosSnapshot,
 } from "./types";
 
 async function readErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -70,12 +71,21 @@ export async function deleteExtraRepo(repoId: string): Promise<RemoveExtraRepoRe
   return (await res.json()) as RemoveExtraRepoResponse;
 }
 
-export async function revealRepoInFinder(repoId: string): Promise<void> {
-  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/reveal`, {
+export async function revealRepoInFinder(
+  repoId: string,
+  target: "repo" | "todo" = "repo",
+): Promise<void> {
+  const query = target === "todo" ? "?target=todo" : "";
+  const res = await fetch(`/api/repos/${encodeURIComponent(repoId)}/reveal${query}`, {
     method: "POST",
   });
   if (!res.ok) {
-    throw new Error(await readErrorMessage(res, "无法在 Finder 中打开该目录"));
+    throw new Error(
+      await readErrorMessage(
+        res,
+        target === "todo" ? "无法在 Finder 中定位 TODO.md" : "无法在 Finder 中打开该目录",
+      ),
+    );
   }
 }
 
@@ -362,5 +372,113 @@ export function useRepoDetail(repoId: string | null) {
     refreshing,
     error,
     refresh: () => void fetchDetail(true),
+  };
+}
+
+export function useWorkspaceTodos(enabled: boolean) {
+  const [snapshot, setSnapshot] = useState<WorkspaceTodosSnapshot | null>(null);
+  const [loading, setLoading] = useState(enabled);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const etagRef = useRef<string | null>(null);
+  const inFlightRef = useRef<AbortController | null>(null);
+
+  const fetchTodos = useCallback(async (force = false) => {
+    if (inFlightRef.current && !force) return;
+    inFlightRef.current?.abort();
+    const controller = new AbortController();
+    inFlightRef.current = controller;
+    let timedOut = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 12_000);
+    if (force) setRefreshing(true);
+
+    try {
+      const url = force ? "/api/todos?refresh=1" : "/api/todos";
+      const headers: Record<string, string> = {};
+      if (!force && etagRef.current) {
+        headers["If-None-Match"] = etagRef.current;
+      }
+      const res = await fetch(url, {
+        cache: "no-store",
+        headers,
+        signal: controller.signal,
+      });
+      if (inFlightRef.current !== controller) return;
+      if (res.status === 304) {
+        setError(null);
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(`无法读取工作区待办（HTTP ${res.status}）`);
+      }
+      const next = (await res.json()) as WorkspaceTodosSnapshot;
+      if (inFlightRef.current !== controller) return;
+      etagRef.current = res.headers.get("ETag");
+      setSnapshot(next);
+      setError(null);
+    } catch (err) {
+      if (inFlightRef.current !== controller) return;
+      if ((err as Error)?.name === "AbortError") {
+        if (timedOut) {
+          setError("读取项目待办超时，请重试");
+        }
+        return;
+      }
+      setError(err instanceof Error ? err.message : "暂时无法读取项目待办");
+    } finally {
+      window.clearTimeout(timeout);
+      if (inFlightRef.current === controller) {
+        inFlightRef.current = null;
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) {
+      const active = inFlightRef.current;
+      inFlightRef.current = null;
+      active?.abort();
+      setLoading(false);
+      return;
+    }
+
+    setLoading((prev) => prev || !snapshot);
+    void fetchTodos(false);
+
+    const onFocus = () => {
+      if (document.visibilityState !== "hidden") {
+        void fetchTodos(false);
+      }
+    };
+    const timer = window.setInterval(onFocus, 6000);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+      const active = inFlightRef.current;
+      inFlightRef.current = null;
+      active?.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, fetchTodos]);
+
+  return {
+    snapshot,
+    loading,
+    refreshing,
+    error,
+    refresh: () => {
+      if (!enabled) return;
+      etagRef.current = null;
+      void fetchTodos(true);
+    },
   };
 }

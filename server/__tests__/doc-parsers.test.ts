@@ -84,5 +84,21 @@ describe("doc-parsers (loose-coupled lenient parsing)", () => {
     assert.equal(parsedBullets.openCount, 2);
     assert.equal(parsedBullets.completedCount, 1);
     assert.equal(parsedBullets.openItems[1].title, "优化暗黑模式对比度");
+
+    // Empty recognized sections are valid cleared ledgers, not degraded prose
+    const emptyTemplate = `# Agent Accounts 待办\n更新：2026-12-07。\n\n## 待办\n\n## 完成记录\n`;
+    const parsedEmpty = parseTodoMarkdown(emptyTemplate);
+    assert.equal(parsedEmpty.exists, true);
+    assert.equal(parsedEmpty.openCount, 0);
+    assert.equal(parsedEmpty.completedCount, 0);
+    assert.equal(parsedEmpty.parseDegraded, false);
+
+    // Free-form markdown without recognized headings degrades cleanly to raw view
+    const freeForm = `# Notes\nRemember to check deployment config before Friday.\n`;
+    assert.equal(parseTodoMarkdown(freeForm).parseDegraded, true);
+
+    // Non-list prose inside a recognized section also degrades cleanly instead of dropping content
+    const proseInSection = `# Notes\n\n## 待办\nJust a paragraph without bullet markers.\n`;
+    assert.equal(parseTodoMarkdown(proseInSection).parseDegraded, true);
   });
 });

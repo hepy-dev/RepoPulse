@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -270,6 +270,78 @@ describe("HTTP API router", () => {
       assert.equal(delAgain.status, 404);
     } finally {
       await rm(extParent, { recursive: true, force: true });
+    }
+  });
+
+  it("serves GET /api/todos with ETag/304 and protects reveal?target=todo boundaries", async () => {
+    const repoDir = path.join(tmpWs, "sample-repo");
+    const todoPath = path.join(repoDir, "TODO.md");
+    const externalNote = path.join(tmpData, "outside.md");
+    try {
+      // Initially no TODO.md exists -> empty items, reveal?target=todo returns 404
+      const emptyRes = await fetch(`${baseUrl}/api/todos`);
+      assert.equal(emptyRes.status, 200);
+      const etag1 = emptyRes.headers.get("etag");
+      assert.ok(etag1);
+      const emptyBody = (await emptyRes.json()) as {
+        stats: { reposWithLedger: number; totalOpenTodos: number };
+        items: unknown[];
+      };
+      assert.equal(emptyBody.stats.reposWithLedger, 0);
+      assert.equal(emptyBody.stats.totalOpenTodos, 0);
+      assert.equal(emptyBody.items.length, 0);
+
+      const res304 = await fetch(`${baseUrl}/api/todos`, {
+        headers: { "If-None-Match": etag1 },
+      });
+      assert.equal(res304.status, 304);
+
+      const missingReveal = await fetch(`${baseUrl}/api/repos/sample-repo/reveal?target=todo`, {
+        method: "POST",
+        headers: { Origin: baseUrl },
+      });
+      assert.equal(missingReveal.status, 404);
+
+      // Symlinked TODO.md must be rejected by reveal?target=todo
+      await writeFile(externalNote, "# external\n");
+      await symlink(externalNote, todoPath);
+      const symlinkReveal = await fetch(`${baseUrl}/api/repos/sample-repo/reveal?target=todo`, {
+        method: "POST",
+        headers: { Origin: baseUrl },
+      });
+      assert.equal(symlinkReveal.status, 404);
+      await rm(todoPath, { force: true });
+
+      // Real TODO.md shows up immediately in GET /api/todos with fresh ETag
+      await writeFile(
+        todoPath,
+        `# sample-repo 待办\n更新：2026-12-14。\n\n## 待办\n- 补齐聚合视图\n\n## 完成记录\n- 2026-12-13 完成初始化\n`,
+      );
+      const loadedRes = await fetch(`${baseUrl}/api/todos`, {
+        headers: { "If-None-Match": etag1 },
+      });
+      assert.equal(loadedRes.status, 200);
+      const etag2 = loadedRes.headers.get("etag");
+      assert.ok(etag2 && etag2 !== etag1);
+      const loadedBody = (await loadedRes.json()) as {
+        stats: { reposWithLedger: number; reposWithOpenTodos: number; totalOpenTodos: number };
+        items: Array<{ repoId: string; todoLedger: { openCount: number } }>;
+      };
+      assert.equal(loadedBody.stats.reposWithLedger, 1);
+      assert.equal(loadedBody.stats.reposWithOpenTodos, 1);
+      assert.equal(loadedBody.stats.totalOpenTodos, 1);
+      assert.equal(loadedBody.items[0].repoId, "sample-repo");
+      assert.equal(loadedBody.items[0].todoLedger.openCount, 1);
+
+      // Cross-origin reveal is rejected
+      const crossReveal = await fetch(`${baseUrl}/api/repos/sample-repo/reveal?target=todo`, {
+        method: "POST",
+        headers: { Origin: "https://evil.example.com" },
+      });
+      assert.equal(crossReveal.status, 403);
+    } finally {
+      await rm(todoPath, { force: true });
+      await rm(externalNote, { force: true });
     }
   });
 });

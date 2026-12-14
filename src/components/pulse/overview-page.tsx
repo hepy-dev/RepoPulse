@@ -8,6 +8,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { formatRelativeTime, formatShortDate } from "@/lib/git-analytics";
 import type {
   DensityMode,
+  DetailTab,
   RepoHealthState,
   RepoSummaryItem,
   WorkspaceOverviewSnapshot,
@@ -127,7 +128,7 @@ function DueFocusCard({
 }: {
   repo: RepoSummaryItem;
   referenceDate: string;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, tab?: DetailTab) => void;
   onTogglePin: (id: string) => void;
   onHide: (id: string) => void;
   onRemove: (id: string) => void;
@@ -188,7 +189,18 @@ function DueFocusCard({
           <span className="shrink-0">· {formatRelativeTime(repo.latestCommitAt)}</span>
           <RemoteSyncBadge remote={repo.remote} mode="compact" className="shrink-0" />
           {repo.todoOpenCount > 0 && (
-            <span className="shrink-0">· 待办 {repo.todoOpenCount}</span>
+            <span className="inline-flex shrink-0 items-center gap-1">
+              <span aria-hidden="true">·</span>
+              <Button
+                type="button"
+                variant="link"
+                size="xs"
+                onClick={() => onSelect(repo.id, "todo")}
+                className="h-auto px-0 text-xs font-normal text-muted-foreground hover:text-foreground"
+              >
+                待办 {repo.todoOpenCount}
+              </Button>
+            </span>
           )}
         </div>
         <Sparkline bars={repo.sparkline8w} highlight className="hidden shrink-0 sm:block" />
@@ -211,7 +223,7 @@ function EditorialCard({
 }: {
   repo: RepoSummaryItem;
   referenceDate: string;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, tab?: DetailTab) => void;
   onTogglePin: (id: string) => void;
   onHide: (id: string) => void;
   onRemove: (id: string) => void;
@@ -281,7 +293,17 @@ function EditorialCard({
             体检后 {repo.prodCommitsSinceHealth} 次代码提交（共 {repo.totalCommitsSinceHealth}{" "}
             次）
           </span>
-          {repo.todoOpenCount > 0 && <span>待办 {repo.todoOpenCount} 项</span>}
+          {repo.todoOpenCount > 0 && (
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              onClick={() => onSelect(repo.id, "todo")}
+              className="h-auto px-0 text-xs font-normal text-muted-foreground hover:text-foreground"
+            >
+              待办 {repo.todoOpenCount} 项
+            </Button>
+          )}
         </div>
         <Sparkline bars={repo.sparkline8w} highlight={meta.isWarn} className="hidden sm:block" />
       </div>
@@ -314,7 +336,7 @@ function CompactRepoRow({
 }: {
   repo: RepoSummaryItem;
   referenceDate: string;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, tab?: DetailTab) => void;
   onTogglePin: (id: string) => void;
   onHide: (id: string) => void;
   onRemove: (id: string) => void;
@@ -393,9 +415,22 @@ function CompactRepoRow({
         <Sparkline bars={repo.sparkline8w} highlight={meta.isWarn} />
       </div>
 
-      <span className="hidden text-right text-muted-foreground tabular-nums sm:block">
-        {repo.todoOpenCount > 0 ? repo.todoOpenCount : "—"}
-      </span>
+      {repo.todoOpenCount > 0 ? (
+        <div className="hidden justify-end sm:flex">
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            aria-label={`查看 ${repo.name} 的 ${repo.todoOpenCount} 项待办`}
+            onClick={() => onSelect(repo.id, "todo")}
+            className="h-auto px-0 text-xs font-normal text-foreground tabular-nums"
+          >
+            {repo.todoOpenCount}
+          </Button>
+        </div>
+      ) : (
+        <span className="hidden text-right text-muted-foreground tabular-nums sm:block">—</span>
+      )}
 
       <div className="hidden justify-end sm:flex">
         <RepoQuickActions
@@ -418,7 +453,7 @@ export function OverviewPage({
   onRemoveRepo,
 }: {
   snapshot: WorkspaceOverviewSnapshot;
-  onSelectRepo: (repoId: string) => void;
+  onSelectRepo: (repoId: string, tab?: DetailTab) => void;
   onDensityChange: (mode: DensityMode) => void;
   onTogglePin: (repoId: string) => void;
   onHideRepo: (repoId: string) => void;
@@ -512,10 +547,6 @@ export function OverviewPage({
     [visibleRepos],
   );
   const maxActive30d = Math.max(1, topActive30d[0]?.commits30d ?? 1);
-  const ledgerCoveredCount = useMemo(
-    () => visibleRepos.filter((repo) => repo.hasHealthLedger || Boolean(repo.lastHealthCommit)).length,
-    [visibleRepos],
-  );
 
   return (
     <div className="rp-fade-in grid gap-5">
@@ -540,7 +571,7 @@ export function OverviewPage({
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="text-sm font-semibold text-foreground">近 30 天主力仓库</h2>
               <span className="text-xs text-muted-foreground tabular-nums">
-                共 {snapshot.stats.commits30d} 次 · 已体检 {ledgerCoveredCount}/{visibleRepos.length}
+                共 {snapshot.stats.commits30d} 次
               </span>
             </div>
 

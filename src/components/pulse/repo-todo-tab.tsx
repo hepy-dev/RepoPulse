@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, FolderOpen } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import type { TodoLedgerData } from "@/lib/types";
+import type { TodoLedgerData, TodoSectionItem } from "@/lib/types";
 import { MarkdownInline, MarkdownView } from "./markdown-view";
 
 const VIEW_MODES = [
@@ -10,7 +11,59 @@ const VIEW_MODES = [
   { value: "raw", label: "Markdown 原文" },
 ] as const;
 
-export function RepoTodoTab({ ledger }: { ledger: TodoLedgerData }) {
+export function TodoOpenItemsList({ items }: { items: readonly TodoSectionItem[] }) {
+  return (
+    <ul className="divide-y divide-border">
+      {items.map((item, idx) => (
+        <li key={`${item.title}-${idx}`} className="py-2.5 first:pt-1 last:pb-1">
+          {item.body ? (
+            <details className="rp-commit-details">
+              <summary className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
+                <span className="min-w-0 leading-relaxed">
+                  <MarkdownInline text={item.title} />
+                </span>
+                <ChevronRight
+                  aria-hidden="true"
+                  className="rp-commit-chevron size-3.5 shrink-0 text-muted-foreground"
+                />
+              </summary>
+              <div className="mt-2 rounded-lg bg-surface-sunken px-3 py-2">
+                <MarkdownView content={item.body} />
+              </div>
+            </details>
+          ) : (
+            <p className="text-xs leading-relaxed text-foreground">
+              <MarkdownInline text={item.title} />
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function TodoCompletedItemsList({ items }: { items: readonly TodoSectionItem[] }) {
+  return (
+    <ul className="mt-3 divide-y divide-border border-t border-border pt-2">
+      {items.map((item, idx) => (
+        <li key={`${item.title}-${idx}`} className="grid gap-1.5 py-2.5 last:pb-0">
+          <p className="text-xs font-medium text-foreground">
+            <MarkdownInline text={item.title} />
+          </p>
+          {item.body && <MarkdownView content={item.body} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function RepoTodoTab({
+  ledger,
+  onRevealTodo,
+}: {
+  ledger: TodoLedgerData;
+  onRevealTodo?: () => void;
+}) {
   const [mode, setMode] = useState<"structured" | "raw">(
     ledger.parseDegraded ? "raw" : "structured",
   );
@@ -35,12 +88,20 @@ export function RepoTodoTab({ ledger }: { ledger: TodoLedgerData }) {
           <span>已完成 {ledger.completedCount} 项</span>
           {ledger.updatedDate && <span>更新于 {ledger.updatedDate}</span>}
         </div>
-        <SegmentedControl
-          label="待办查看模式"
-          options={VIEW_MODES}
-          value={mode}
-          onChange={setMode}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          {onRevealTodo && (
+            <Button type="button" variant="outline" size="xs" onClick={onRevealTodo}>
+              <FolderOpen aria-hidden="true" />
+              <span>定位 TODO.md</span>
+            </Button>
+          )}
+          <SegmentedControl
+            label="待办查看模式"
+            options={VIEW_MODES}
+            value={mode}
+            onChange={setMode}
+          />
+        </div>
       </div>
 
       {mode === "raw" ? (
@@ -58,32 +119,7 @@ export function RepoTodoTab({ ledger }: { ledger: TodoLedgerData }) {
             </div>
 
             {ledger.openItems.length > 0 ? (
-              <ul className="divide-y divide-border">
-                {ledger.openItems.map((item, idx) => (
-                  <li key={idx} className="py-2.5 first:pt-1 last:pb-1">
-                    {item.body ? (
-                      <details className="rp-commit-details">
-                        <summary className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
-                          <span className="min-w-0 leading-relaxed">
-                            <MarkdownInline text={item.title} />
-                          </span>
-                          <ChevronRight
-                            aria-hidden="true"
-                            className="rp-commit-chevron size-3.5 shrink-0 text-muted-foreground"
-                          />
-                        </summary>
-                        <div className="mt-2 rounded-lg bg-surface-sunken px-3 py-2">
-                          <MarkdownView content={item.body} />
-                        </div>
-                      </details>
-                    ) : (
-                      <p className="text-xs leading-relaxed text-foreground">
-                        <MarkdownInline text={item.title} />
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <TodoOpenItemsList items={ledger.openItems} />
             ) : (
               <p className="text-xs text-muted-foreground">当前没有未完成待办。</p>
             )}
@@ -103,16 +139,7 @@ export function RepoTodoTab({ ledger }: { ledger: TodoLedgerData }) {
                   className="rp-commit-chevron size-4 text-muted-foreground"
                 />
               </summary>
-              <ul className="mt-3 divide-y divide-border border-t border-border pt-2">
-                {ledger.completedItems.map((item, idx) => (
-                  <li key={idx} className="grid gap-1.5 py-2.5 last:pb-0">
-                    <p className="text-xs font-medium text-foreground">
-                      <MarkdownInline text={item.title} />
-                    </p>
-                    {item.body && <MarkdownView content={item.body} />}
-                  </li>
-                ))}
-              </ul>
+              <TodoCompletedItemsList items={ledger.completedItems} />
             </details>
           )}
         </div>

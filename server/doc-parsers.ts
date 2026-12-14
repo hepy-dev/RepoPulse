@@ -275,6 +275,7 @@ export function parseTodoMarkdown(rawMarkdown: string): TodoLedgerData {
   const openLines: string[] = [];
   const completedLines: string[] = [];
   let section: "none" | "open" | "completed" = "none";
+  let sawRecognizedSection = false;
 
   for (const line of lines) {
     const h2 = /^##\s+(.+)$/.exec(line.trim());
@@ -282,8 +283,10 @@ export function parseTodoMarkdown(rawMarkdown: string): TodoLedgerData {
       const heading = h2[1].trim();
       if (/完成|归档|已解决|done/i.test(heading)) {
         section = "completed";
+        sawRecognizedSection = true;
       } else if (/待办|todo|进行中|计划/i.test(heading)) {
         section = "open";
+        sawRecognizedSection = true;
       } else {
         section = "none";
       }
@@ -300,7 +303,14 @@ export function parseTodoMarkdown(rawMarkdown: string): TodoLedgerData {
   const openItems = parseTodoSectionItems(openLines);
   const completedItems = parseTodoSectionItems(completedLines);
   const nonEmpty = normalized.trim().length > 0;
-  const parseDegraded = nonEmpty && openItems.length === 0 && completedItems.length === 0;
+  const hasUnparsedSectionText =
+    openLines.some((line) => line.trim().length > 0) ||
+    completedLines.some((line) => line.trim().length > 0);
+  const parseDegraded =
+    nonEmpty &&
+    openItems.length === 0 &&
+    completedItems.length === 0 &&
+    (!sawRecognizedSection || hasUnparsedSectionText);
 
   return {
     exists: true,

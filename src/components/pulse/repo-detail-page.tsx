@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   CircleAlert,
   Eye,
@@ -17,13 +17,11 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SkeletonCard, useDelayedLoading } from "@/components/ui/skeleton-card";
 import { revealRepoInFinder } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/git-analytics";
-import type { RepoDetailSnapshot, RepoHealthState } from "@/lib/types";
+import type { DetailTab, RepoDetailSnapshot, RepoHealthState } from "@/lib/types";
 import { formatRemoteMetaNote, RemoteSyncBadge } from "./remote-sync-badge";
 import { RepoHealthTab } from "./repo-health-tab";
 import { RepoHistoryTab } from "./repo-history-tab";
 import { RepoTodoTab } from "./repo-todo-tab";
-
-type DetailTab = "history" | "health" | "todo";
 
 function stateBadgeMeta(state: RepoHealthState) {
   switch (state) {
@@ -44,7 +42,9 @@ export function RepoDetailPage({
   detail,
   loading,
   error,
+  activeTab,
   cooldownThreshold,
+  onTabChange,
   onRetry,
   onTogglePin,
   onToggleHide,
@@ -54,14 +54,15 @@ export function RepoDetailPage({
   detail: RepoDetailSnapshot | null;
   loading: boolean;
   error: string | null;
+  activeTab: DetailTab;
   cooldownThreshold: number;
+  onTabChange: (tab: DetailTab) => void;
   onRetry: () => void;
   onTogglePin: (repoId: string) => void;
   onToggleHide: (repoId: string) => void;
   onRemoveRepo: (repoId: string) => void;
   onNotify: (message: string) => void;
 }) {
-  const [tab, setTab] = useState<DetailTab>("history");
   const showSkeleton = useDelayedLoading(loading && !detail);
 
   const healthCommits = useMemo(
@@ -103,11 +104,13 @@ export function RepoDetailPage({
     { value: "todo" as const, label: "项目待办", count: todoLedger.openCount },
   ];
 
-  async function handleReveal() {
+  async function handleReveal(target: "repo" | "todo" = "repo") {
     try {
-      await revealRepoInFinder(summary.id);
+      await revealRepoInFinder(summary.id, target);
     } catch {
-      onNotify("无法在 Finder 中定位该目录");
+      onNotify(
+        target === "todo" ? "无法在 Finder 中定位 TODO.md" : "无法在 Finder 中定位该目录",
+      );
     }
   }
 
@@ -244,12 +247,12 @@ export function RepoDetailPage({
         <SegmentedControl
           label="项目详情分区"
           options={tabOptions}
-          value={tab}
-          onChange={setTab}
+          value={activeTab}
+          onChange={onTabChange}
         />
       </div>
 
-      {tab === "history" && (
+      {activeTab === "history" && (
         <RepoHistoryTab
           commits={commits}
           truncated={truncated}
@@ -260,7 +263,7 @@ export function RepoDetailPage({
         />
       )}
 
-      {tab === "health" && (
+      {activeTab === "health" && (
         <RepoHealthTab
           summary={summary}
           ledger={healthLedger}
@@ -269,7 +272,12 @@ export function RepoDetailPage({
         />
       )}
 
-      {tab === "todo" && <RepoTodoTab ledger={todoLedger} />}
+      {activeTab === "todo" && (
+        <RepoTodoTab
+          ledger={todoLedger}
+          onRevealTodo={todoLedger.exists ? () => void handleReveal("todo") : undefined}
+        />
+      )}
     </div>
   );
 }

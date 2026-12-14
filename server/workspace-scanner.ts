@@ -18,6 +18,8 @@ import type {
   WorkspaceHeatmap,
   WorkspaceHeatmapCell,
   WorkspaceOverviewSnapshot,
+  WorkspaceRepoTodoItem,
+  WorkspaceTodosSnapshot,
 } from "../src/lib/types.ts";
 import { emptyHealthLedger, emptyTodoLedger } from "./doc-parsers.ts";
 import {
@@ -577,6 +579,101 @@ export async function scanWorkspaceOverview(params: {
   };
 
   const etag = `"rp-overview-${hashBuilder.digest("hex").slice(0, 16)}"`;
+  return { etag, snapshot };
+}
+
+function todoActivityDateKey(item: WorkspaceRepoTodoItem): string {
+  return item.todoLedger.updatedDate ?? item.latestCommitAt?.slice(0, 10) ?? "";
+}
+
+export async function scanWorkspaceTodos(params: {
+  workspaceRoot: string;
+  preferences: UserPreferences;
+  forceRefresh?: boolean;
+  todayKey?: string;
+}): Promise<{ etag: string; snapshot: WorkspaceTodosSnapshot }> {
+  const { workspaceRoot, preferences, forceRefresh } = params;
+  const discovered = await discoverAllRepos(workspaceRoot, preferences.extraRepos);
+  const pinnedSet = new Set(preferences.pinnedRepos);
+  const hiddenSet = new Set(preferences.hiddenRepos);
+  const visibleDiscovered = discovered.filter((repo) => !hiddenSet.has(repo.id));
+
+  const loaded = await mapWithConcurrency(visibleDiscovered, SCAN_CONCURRENCY, async (repo) => {
+    if (repo.discoveryError) {
+      return { repo, digest: `err:${repo.discoveryError}`, record: null };
+    }
+    try {
+      const { digest, record } = await loadCachedRepoRecord(repo.path, {
+        limit: DEFAULT_HISTORY_LIMIT,
+        forceRefresh,
+      });
+      return { repo, digest, record };
+    } catch {
+      return { repo, digest: "err", record: null };
+    }
+  });
+
+  const todayKey = params.todayKey ?? formatLocalDateKey(new Date());
+  const latestDates = loaded
+    .map((item) => item.record?.commits[0]?.date ?? "")
+    .filter(Boolean);
+  const referenceDate = resolveReferenceDateKey(latestDates, todayKey);
+
+  const hashBuilder = createHash("sha1");
+  hashBuilder.update(
+    JSON.stringify({
+      pinnedRepos: preferences.pinnedRepos,
+      hiddenRepos: preferences.hiddenRepos,
+      extraRepos: preferences.extraRepos,
+    }),
+  );
+  hashBuilder.update(referenceDate);
+
+  const items: WorkspaceRepoTodoItem[] = [];
+  for (const entry of loaded) {
+    hashBuilder.update(`${entry.repo.source}:${entry.repo.id}:${entry.digest}\n`);
+    const record = entry.record;
+    if (!record || !record.todoLedger.exists) continue;
+    items.push({
+      repoId: entry.repo.id,
+      repoName: entry.repo.name,
+      repoPath: entry.repo.path,
+      source: entry.repo.source,
+      branch: record.branch,
+      pinned: pinnedSet.has(entry.repo.id),
+      latestCommitAt: record.commits[0]?.authoredAt ?? null,
+      todoLedger: record.todoLedger,
+    });
+  }
+
+  items.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    const activeA = a.todoLedger.openCount > 0 || a.todoLedger.parseDegraded ? 1 : 0;
+    const activeB = b.todoLedger.openCount > 0 || b.todoLedger.parseDegraded ? 1 : 0;
+    if (activeA !== activeB) return activeB - activeA;
+    const dateDiff = todoActivityDateKey(b).localeCompare(todoActivityDateKey(a));
+    if (dateDiff !== 0) return dateDiff;
+    if (a.todoLedger.openCount !== b.todoLedger.openCount) {
+      return b.todoLedger.openCount - a.todoLedger.openCount;
+    }
+    return a.repoName.localeCompare(b.repoName, "en");
+  });
+
+  const snapshot: WorkspaceTodosSnapshot = {
+    workspaceRoot: await realpath(workspaceRoot),
+    scannedAt: new Date().toISOString(),
+    referenceDate,
+    stats: {
+      visibleRepos: visibleDiscovered.length,
+      reposWithLedger: items.length,
+      reposWithOpenTodos: items.filter((item) => item.todoLedger.openCount > 0).length,
+      totalOpenTodos: items.reduce((sum, item) => sum + item.todoLedger.openCount, 0),
+      totalCompletedTodos: items.reduce((sum, item) => sum + item.todoLedger.completedCount, 0),
+    },
+    items,
+  };
+
+  const etag = `"rp-todos-${hashBuilder.digest("hex").slice(0, 16)}"`;
   return { etag, snapshot };
 }
 
